@@ -11,6 +11,8 @@ struct ModelConfig {
     var features = FeatureConfig()
     var predHidden = 320
     var predLayers = 1
+    /// GigaAM v4 only: the heads the encoder returns, in order ("e2e", "raw").
+    var heads: [String] = []
 
     /// Разбор нужных строк yaml. Полноценный разбор здесь избыточен:
     /// нужны считаные числа, и все ключи в этом файле уникальны по смыслу.
@@ -19,7 +21,7 @@ struct ModelConfig {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return c }
 
         func intValue(_ key: String) -> Int? {
-            for line in text.split(separator: "\n") {
+            for line in text.components(separatedBy: .newlines) {
                 let s = line.trimmingCharacters(in: .whitespaces)
                 guard s.hasPrefix(key + ":") else { continue }
                 return Int(s.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces))
@@ -27,7 +29,7 @@ struct ModelConfig {
             return nil
         }
         func boolValue(_ key: String) -> Bool? {
-            for line in text.split(separator: "\n") {
+            for line in text.components(separatedBy: .newlines) {
                 let s = line.trimmingCharacters(in: .whitespaces)
                 guard s.hasPrefix(key + ":") else { continue }
                 return s.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces) == "true"
@@ -43,24 +45,110 @@ struct ModelConfig {
         if let v = boolValue("center") { c.features.center = v }
         if let v = intValue("pred_hidden") { c.predHidden = v }
         if let v = intValue("pred_rnn_layers") { c.predLayers = v }
+
+        // v4 lists its heads under "onnx_fc:" in the order the encoder returns them,
+        // one per line or in brackets on the same line. Lines may end the Windows way.
+        var inHeads = false
+        for line in text.components(separatedBy: .newlines) {
+            let s = line.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("onnx_fc:") {
+                let rest = s.dropFirst("onnx_fc:".count).trimmingCharacters(in: CharacterSet(charactersIn: " []"))
+                if rest.isEmpty { inHeads = true; continue }
+                c.heads = rest.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                break
+            }
+            // Windows line ends leave an empty piece between the lines.
+            guard inHeads, !s.isEmpty else { continue }
+            guard s.hasPrefix("- ") else { break }
+            c.heads.append(s.dropFirst(2).trimmingCharacters(in: .whitespaces))
+        }
         return c
     }
 }
 
+/// A speech model the app can download and run.
+struct SpeechModel: Equatable {
+    let id: String          // the stored choice
+    let name: String        // the prefix of its files
+    let title: String
+    let url: String
+    let sha256: String      // of the tarball
+    let megabytes: Int
+
+    static let v4 = SpeechModel(
+        id: "v4", name: "v4_rnnt", title: "GigaAM v4",
+        url: "https://github.com/moznoazachem/giga-pisar-cli/releases/download/v1.1/gigaam-v4-onnx-int8.tar.gz",
+        sha256: "dfbb74697a53c9d30d5f2ac840352e7876f7dfdaa8d556bc9472a978ccb1b165", megabytes: 164)
+    static let v3 = SpeechModel(
+        id: "v3", name: "v3_e2e_rnnt", title: "GigaAM v3",
+        url: "https://github.com/moznoazachem/giga-pisar-cli/releases/download/v1.0/gigaam-v3-onnx-int8.tar.gz",
+        sha256: "e5a75ab56ab6d3f3a70ab17dd1ce858fe8180597963839dc806014447483224c", megabytes: 204)
+    static let all = [v4, v3]
+
+    /// The person's own pick; nil until they made one.
+    static var chosen: SpeechModel? {
+        get { all.first { $0.id == UserDefaults.standard.string(forKey: "speechModel") } }
+        set { UserDefaults.standard.set(newValue?.id, forKey: "speechModel") }
+    }
+}
+
 final class Recognizer {
-    static let modelName = "v3_e2e_rnnt"
+    /// The models the core can run, the preferred one first. v4 decodes RNN-T inside its
+    /// own advance.onnx; v3 comes as decoder and joint and is decoded by the loop below.
+    /// Nobody is moved to v4 behind their back: until a person picks it, v3 is used wherever
+    /// it lies. A fresh install downloads v4 alone and so runs it.
+    static var modelNames: [String] {
+        SpeechModel.chosen == .v4 ? [SpeechModel.v4.name, SpeechModel.v3.name]
+                                  : [SpeechModel.v3.name, SpeechModel.v4.name]
+    }
+
+    /// The files a model consists of: with one of them missing it is not there at all.
+    private static func files(of name: String) -> [String] {
+        let parts = name.hasPrefix("v4")
+            ? ["encoder.onnx", "advance.onnx", "e2e_tokenizer.model"]
+            : ["encoder.onnx", "decoder.onnx", "joint.onnx", "tokenizer.model"]
+        return ["\(name).yaml"] + parts.map { "\(name)_\($0)" }
+    }
+
+    /// The models that lie in [dir] whole, the preferred one first.
+    static func modelsPresent(in dir: String) -> [String] {
+        modelNames.filter { name in
+            files(of: name).allSatisfy { FileManager.default.fileExists(atPath: "\(dir)/\($0)") }
+        }
+    }
+
+    /// The model that lies in [dir]; nil when there is none.
+    static func modelName(in dir: String) -> String? { modelsPresent(in: dir).first }
+
+    /// Loads the preferred model of [dir]; if it does not load (a damaged file), the other
+    /// one, so that a broken new model never leaves a person without dictation.
+    static func open(modelDir: String, threads: Int = 0) throws -> Recognizer {
+        var failure: Error = OrtError.failed("в папке нет модели: \(modelDir)")
+        for name in modelsPresent(in: modelDir) {
+            do { return try Recognizer(modelDir: modelDir, name: name, threads: threads) } catch { failure = error }
+        }
+        throw failure
+    }
+
+    /// v4 makes up a word ("Okay.") out of near silence where v3 returned nothing, so a
+    /// take whose loudest 100 ms stay under this is not recognized at all.
+    static let silenceDb: Float = -40
     static let maxChunk = 24.0          // предел одного прохода модели — 25 секунд
     static let maxSymbolsPerFrame = 3   // столько букв максимум с одного кадра
 
     private let encoder: OrtSession
-    private let decoder: OrtSession
-    private let joint: OrtSession
+    private let decoder: OrtSession?
+    private let joint: OrtSession?
+    /// v4: the whole greedy RNN-T loop over the encoder's projections.
+    private let advance: OrtSession?
+    private let head: Int
+    let modelName: String
     private let tokenizer: Tokenizer
     private let features: Features
     private let cfg: ModelConfig
     let modelDir: String
 
-    init(modelDir: String, threads: Int = 0) throws {
+    init(modelDir: String, name: String, threads: Int = 0) throws {
         self.modelDir = modelDir
 
         // Настройки нужны только пока создаются сессии — дальше отпускаем.
@@ -72,16 +160,28 @@ final class Recognizer {
         try ortCheck(ortApi.pointee.SetIntraOpNumThreads(options, Int32(n)))
         try ortCheck(ortApi.pointee.SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL))
 
-        cfg = ModelConfig.load("\(modelDir)/\(Self.modelName).yaml")
+        modelName = name
+        cfg = ModelConfig.load("\(modelDir)/\(name).yaml")
         features = Features(cfg.features)
 
-        encoder = try OrtSession(path: "\(modelDir)/\(Self.modelName)_encoder.onnx", options: options)
-        decoder = try OrtSession(path: "\(modelDir)/\(Self.modelName)_decoder.onnx", options: options)
-        joint = try OrtSession(path: "\(modelDir)/\(Self.modelName)_joint.onnx", options: options)
+        encoder = try OrtSession(path: "\(modelDir)/\(name)_encoder.onnx", options: options)
+        if let e2e = cfg.heads.firstIndex(of: "e2e") {
+            // v4: the head with punctuation and capitals, and its own tokenizer.
+            head = e2e
+            advance = try OrtSession(path: "\(modelDir)/\(name)_advance.onnx", options: options)
+            decoder = nil
+            joint = nil
+            tokenizer = try Tokenizer(path: "\(modelDir)/\(name)_e2e_tokenizer.model")
+            return
+        }
+        head = 0
+        advance = nil
+        decoder = try OrtSession(path: "\(modelDir)/\(name)_decoder.onnx", options: options)
+        joint = try OrtSession(path: "\(modelDir)/\(name)_joint.onnx", options: options)
 
         // Токенизатор ищем рядом с моделью: в yaml прописан путь с той машины,
         // где делали экспорт, и на любой другой он не существует.
-        tokenizer = try Tokenizer(path: "\(modelDir)/\(Self.modelName)_tokenizer.model")
+        tokenizer = try Tokenizer(path: "\(modelDir)/\(name)_tokenizer.model")
     }
 
     /// Распознаёт готовый wav-файл: 16 кГц, моно, 16 бит — ровно такой пишет
@@ -100,6 +200,30 @@ final class Recognizer {
         guard rate == cfg.features.sampleRate else {
             throw OrtError.failed("нужен звук \(cfg.features.sampleRate) Гц, а пришёл \(rate)")
         }
+        if advance != nil, Self.loudness(samples, rate: rate) < Self.silenceDb { return "" }
+        return Self.withoutDashes(try transcribeWhole(samples: samples, rate: rate))
+    }
+
+    private static let dashAtStart = try! NSRegularExpression(pattern: #"^\s*[—–]\s*"#)
+    private static let dashAtEnd = try! NSRegularExpression(pattern: #"\s*[—–]\s*$"#)
+    private static let dashAfterMark = try! NSRegularExpression(pattern: #"(?<=[,.!?…:;])\s*[—–]\s*"#)
+    private static let dashBetweenDigits = try! NSRegularExpression(pattern: #"(?<=\d)[—–](?=\d)"#)
+    private static let dashElsewhere = try! NSRegularExpression(pattern: #"\s*[—–]\s*"#)
+
+    /// v4 writes long dashes, v3 never did. A dash between words becomes a comma, a dash
+    /// next to other punctuation or at an edge of the text just goes, "5—10" becomes "5-10".
+    static func withoutDashes(_ text: String) -> String {
+        guard text.contains("—") || text.contains("–") else { return text }
+        var out = text
+        for (regex, with) in [(dashBetweenDigits, "-"), (dashAtStart, ""), (dashAtEnd, ""),
+                              (dashAfterMark, " "), (dashElsewhere, ", ")] {
+            out = regex.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out),
+                                                 withTemplate: with)
+        }
+        return out
+    }
+
+    private func transcribeWhole(samples: [Float], rate: Int) throws -> String {
         let total = Double(samples.count) / Double(rate)
         if total <= Self.maxChunk + 1 {
             return try transcribe(wave: samples)
@@ -118,6 +242,25 @@ final class Recognizer {
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// The loudest 100 ms of a take, dB of full scale. The first 0.3 s are left out: the
+    /// start sound from the speakers lands there and is louder than the room. A take
+    /// too short to measure passes as loud.
+    static func loudness(_ samples: [Float], rate: Int) -> Float {
+        let window = rate / 10
+        let from = min(samples.count, rate * 3 / 10)
+        guard samples.count - from >= window / 2 else { return 0 }
+        var peak: Float = 0
+        var i = from
+        while i < samples.count {
+            let to = min(samples.count, i + window)
+            var sum: Float = 0
+            for j in i..<to { sum += samples[j] * samples[j] }
+            peak = max(peak, (sum / Float(to - i)).squareRoot())
+            i = to
+        }
+        return max(-100, 20 * log10(peak + 1e-10))
+    }
+
     /// Распознаёт одну волну (не длиннее предела модели). 16 кГц, моно.
     func transcribe(wave: [Float]) throws -> String {
         let (feats, frames) = features.compute(wave)
@@ -127,6 +270,28 @@ final class Recognizer {
             Tensor(floats: feats, shape: [1, Int64(cfg.features.nMels), Int64(frames)]),
             Tensor(ints: [Int64(features.outLen(wave.count))], shape: [1]),
         ])
+
+        if let advance {
+            guard encOut.count >= 2 else { throw OrtError.failed("энкодер вернул \(encOut.count) выходов вместо двух") }
+            // v4: lengths first, then the projections of both heads [heads, 1, frames, 320].
+            // advance returns [steps, heads, 1]; a step with nothing to say is -1.
+            let out = try advance.run([
+                Tensor(floats: encOut[1].floats, shape: encOut[1].shape),
+                Tensor(ints: encOut[0].ints, shape: encOut[0].shape),
+            ])
+            let tokens = out[0]
+            guard tokens.shape.count == 3, !tokens.ints.isEmpty else { return "" }
+            let steps = Int(tokens.shape[0]), heads = Int(tokens.shape[1]), batch = Int(tokens.shape[2])
+            guard head < heads, tokens.ints.count == steps * heads * batch else {
+                throw OrtError.failed("модель вернула токены неожиданной формы: \(tokens.shape)")
+            }
+            var ids: [Int] = []
+            for step in 0..<steps {
+                let id = tokens.ints[(step * heads + head) * batch]
+                if id >= 0 { ids.append(Int(id)) }
+            }
+            return tokenizer.decode(ids)
+        }
 
         let encoded = encOut[0].floats
         let encT = Int(encOut[0].shape[2])
@@ -139,6 +304,7 @@ final class Recognizer {
 
     /// Жадное декодирование RNN-T для одной записи.
     private func greedyRNNT(encoded: [Float], encD: Int, encT: Int, encLen: Int) throws -> [Int] {
+        guard let decoder, let joint else { return [] }
         var hyp: [Int] = []
         let zeros = [Float](repeating: 0, count: cfg.predLayers * cfg.predHidden)
         var h = zeros, c = zeros

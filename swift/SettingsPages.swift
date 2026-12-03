@@ -192,6 +192,28 @@ struct DictationPage: View {
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                 }
                 RowDivider()
+                SettingsRow(icon: "ear", color: sys(.systemOrange),
+                            title: L("Модель распознавания", "Speech Model"),
+                            subtitle: SpeechModelText.row) {
+                    // Stays while the person is on v3: the offer window comes only once.
+                    if speechModelInUse() == .v3 {
+                        Text(L("есть новая", "new one out"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill(Color(nsColor: .systemOrange)))
+                    }
+                    Picker("", selection: Binding(get: { speechModelInUse()?.id ?? SpeechModel.v4.id },
+                                                  set: { id in
+                                                      guard let picked = SpeechModel.all.first(where: { $0.id == id }),
+                                                            picked != speechModelInUse() else { return }
+                                                      model.act { app.useSpeechModel(picked) }
+                                                  })) {
+                        ForEach(SpeechModel.all.reversed(), id: \.id) { Text($0.title).tag($0.id) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                }
+                RowDivider()
                 SettingsRow(icon: "memorychip", color: sys(.systemGreen),
                             title: L("Выгружать модель из памяти", "Unload the Model from Memory"),
                             subtitle: L("Через 5 минут без диктовки или когда памяти мало. Освобождает сотни мегабайт. Следующая диктовка загрузит модель заново, и текст появится чуть позже.",

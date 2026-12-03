@@ -29,12 +29,35 @@ func findModelDir() -> String? {
     var places: [String] = []
     if let res = Bundle.main.resourcePath { places.append(res + "/model") }
     places.append("\(NSHomeDirectory())/.giga/model")
-    for dir in places
-    where FileManager.default.fileExists(atPath: "\(dir)/\(Recognizer.modelName).yaml") {
+    // The preferred model wins wherever it lies: a model inside the app must not hide the
+    // one a person downloaded next to it.
+    if let preferred = Recognizer.modelNames.first,
+       let dir = places.first(where: { Recognizer.modelsPresent(in: $0).first == preferred }) {
         return dir
     }
-    return nil
+    return places.first { Recognizer.modelName(in: $0) != nil }
 }
+
+/// The model dictation runs on now; nil when there is none on the disk.
+func speechModelInUse() -> SpeechModel? {
+    guard let dir = findModelDir(), let name = Recognizer.modelName(in: dir) else { return nil }
+    return SpeechModel.all.first { $0.name == name }
+}
+/// What the app says about the new model, in the offer and in Settings.
+enum SpeechModelText {
+    static var offer: String {
+        let size = SpeechModel.v4.megabytes
+        return uiIsRussian
+            ? "GigaAM v4 понимает английскую речь на уровне больших современных моделей и правильно пишет английские слова посреди русской речи. Русский тоже стал точнее, особенно сленг и рабочие термины. Скорость та же.\n\nСкачается \(size) МБ. Прежняя модель останется на диске: если новая не понравится, вернуться можно в настройках одним щелчком."
+            : "GigaAM v4 understands English speech on par with large modern models and gets English words inside Russian speech right. Russian is more accurate too, slang and work terms most of all. The speed is the same.\n\nThe download is \(size) MB. The previous model stays on the disk: if you do not like the new one, switch back in Settings with one click."
+    }
+    static var row: String {
+        uiIsRussian
+            ? "v4 новее: понимает английскую речь на уровне больших современных моделей, русский тоже стал точнее. Обе модели остаются на диске, переключаться можно в любой момент."
+            : "v4 is newer: it understands English speech on par with large modern models, and Russian is more accurate too. Both models stay on the disk, so you can switch at any time."
+    }
+}
+
 let APP_VERSION = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 /// Older versions kept the last recording here; it is deleted at launch and never written again.
 let WAV_PATH = NSTemporaryDirectory() + "giga_rec.wav"
@@ -350,6 +373,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 Toast.shared.show(L("Гига Писарь обновился до \(APP_VERSION)",
                                     "Giga Pisar updated to \(APP_VERSION)"))
             }
+        }
+        if prevRun != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.offerNewSpeechModel() }
         }
         // В 2.3 волна из-за гонки записывала СВОЁ ЖЕ появление как
         // перетаскивание и намертво прирастала к месту первого показа.
@@ -1104,7 +1130,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         }
         recognizerQueue.async { [weak self] in
             do {
-                self?.recognizer = try Recognizer(modelDir: dir)
+                self?.recognizer = try Recognizer.open(modelDir: dir)
                 self?.scheduleModelUnload()
             } catch {
                 NSLog("Гига Писарь: модель не загрузилась — \(error)")
@@ -1118,7 +1144,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     /// а человек в этот момент диктует. recognizerQueue only.
     private func loadedRecognizer() -> Recognizer? {
         if recognizer == nil, let dir = findModelDir() {
-            do { recognizer = try Recognizer(modelDir: dir) }
+            do { recognizer = try Recognizer.open(modelDir: dir) }
             catch { NSLog("Гига Писарь: модель не загрузилась — \(error)") }
         }
         return recognizer
@@ -1178,8 +1204,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         let a = NSAlert()
         a.messageText = L("Остался один шаг — модель распознавания",
                           "One last piece — the speech model")
-        a.informativeText = L("Это «уши» Писаря: 204 МБ, качается один раз и переживает все обновления. Ход дела будет виден в отдельном окне.",
-                              "Pisar's ears: a one-time 204 MB download that survives every update. Progress shows in its own window.")
+        let size = SpeechModel.v4.megabytes
+        a.informativeText = L("Это «уши» Писаря: \(size) МБ, качается один раз и переживает все обновления. Ход дела будет виден в отдельном окне.",
+                              "Pisar's ears: a one-time \(size) MB download that survives every update. Progress shows in its own window.")
         a.addButton(withTitle: L("Скачать", "Download"))
         a.addButton(withTitle: L("Позже", "Later"))
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -1187,10 +1214,48 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     }
 
     var modelDL: Downloader?
+    private var modelChosenInFlight = false
 
-    func downloadSpeechModel() {
+    /// The model being downloaded: its tarball is checked against this one's digest.
+    private var modelInFlight = SpeechModel.v4
+
+    /// A person's pick in Settings or in the offer. A model already on the disk is switched
+    /// to at once, another one is downloaded first; the old files stay for the way back.
+    func useSpeechModel(_ model: SpeechModel) {
+        let dirs = [Bundle.main.resourcePath.map { $0 + "/model" }, NSHomeDirectory() + "/.giga/model"].compactMap { $0 }
+        guard dirs.contains(where: { Recognizer.modelsPresent(in: $0).contains(model.name) }) else {
+            downloadSpeechModel(model, chosen: true)
+            return
+        }
+        SpeechModel.chosen = model
+        settingsChanged()
+        recognizerQueue.async { [weak self] in
+            self?.recognizer = nil
+            self?.loadModel()
+        }
+        Toast.shared.show(L("Диктовка теперь на \(model.title)", "Dictation now runs on \(model.title)"))
+    }
+
+    /// Once, to people who came with an update and still run v3. Fresh installs get v4 at once.
+    func offerNewSpeechModel() {
+        guard !setupRunning, modelDL == nil, SpeechModel.chosen == nil, speechModelInUse() == .v3,
+              !UserDefaults.standard.bool(forKey: "speechModelV4Offered") else { return }
+        UserDefaults.standard.set(true, forKey: "speechModelV4Offered")
+        let a = NSAlert()
+        a.messageText = L("Появилась новая модель распознавания", "A new speech model is out")
+        a.informativeText = SpeechModelText.offer
+        a.addButton(withTitle: L("Попробовать", "Try It"))
+        a.addButton(withTitle: L("Не сейчас", "Not Now"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        useSpeechModel(.v4)
+    }
+
+    func downloadSpeechModel(_ model: SpeechModel = .v4, chosen: Bool = false) {
         guard modelDL == nil else { return }
-        let url = URL(string: "https://github.com/moznoazachem/giga-pisar-cli/releases/download/v1.0/gigaam-v3-onnx-int8.tar.gz")!
+        modelInFlight = model
+        modelChosenInFlight = chosen
+        let url = URL(string: model.url)!
         // Раньше проценты дописывались к значку в строке меню, значок
         // раздувался и на маках с чёлкой прятался за ней: «поставил, а
         // значка нет». Теперь окно с полоской, значок не трогаем.
@@ -1249,7 +1314,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let dest = NSHomeDirectory() + "/.giga/model"
             // The same tarball as on GitHub (its own digest says so); anything else is not unpacked.
-            guard sha256Hex(ofFile: file.path) == "e5a75ab56ab6d3f3a70ab17dd1ce858fe8180597963839dc806014447483224c" else {
+            guard let model = self?.modelInFlight else { return }
+            guard sha256Hex(ofFile: file.path) == model.sha256 else {
                 try? FileManager.default.removeItem(at: file)
                 DispatchQueue.main.async {
                     self?.modelUnpacking = false
@@ -1267,15 +1333,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             do {
                 try tar.run()
                 tar.waitUntilExit()
-                ok = tar.terminationStatus == 0 && findModelDir() != nil
+                ok = tar.terminationStatus == 0 && Recognizer.modelsPresent(in: dest).contains(model.name)
             } catch {}
+            if ok, self?.modelChosenInFlight == true { SpeechModel.chosen = model }
             try? FileManager.default.removeItem(at: file)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.modelUnpacking = false
                 self.modelWindow.hide()
                 if ok {
+                    self.recognizerQueue.async { self.recognizer = nil }
                     self.loadModel()
+                    self.settingsChanged()
                     if self.setupShowsProgress {
                         self.setup.state.note = ""
                         self.setup.state.ready = true
@@ -2533,7 +2602,7 @@ if CommandLine.arguments.contains("--setup-preview") {
             s.progress = 0
             s.done = 0
             s.note = ""
-            let total: Int64 = 204 * 1_048_576
+            let total = Int64(SpeechModel.v4.megabytes) * 1_048_576
             s.total = total
             timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { t in
                 s.progress = min(1, s.progress + 0.004)

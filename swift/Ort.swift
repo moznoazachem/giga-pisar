@@ -165,17 +165,23 @@ final class OrtSession {
 
         var raw: UnsafeMutableRawPointer?
         try ortCheck(ortApi.pointee.GetTensorMutableData(value, &raw))
+        // An output with no elements may come with no data at all: an empty tensor of its
+        // type, not a crash on the missing pointer.
+        guard count > 0, let raw else {
+            let isInt = type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 || type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32
+            return isInt ? Tensor(ints: [], shape: shape) : Tensor(floats: [], shape: shape)
+        }
 
         if type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 {
-            let p = raw!.assumingMemoryBound(to: Int64.self)
+            let p = raw.assumingMemoryBound(to: Int64.self)
             return Tensor(ints: Array(UnsafeBufferPointer(start: p, count: count)), shape: shape)
         }
         if type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32 {
-            let p = raw!.assumingMemoryBound(to: Int32.self)
+            let p = raw.assumingMemoryBound(to: Int32.self)
             return Tensor(ints: UnsafeBufferPointer(start: p, count: count).map(Int64.init),
                           shape: shape)
         }
-        let p = raw!.assumingMemoryBound(to: Float.self)
+        let p = raw.assumingMemoryBound(to: Float.self)
         return Tensor(floats: Array(UnsafeBufferPointer(start: p, count: count)), shape: shape)
     }
 }

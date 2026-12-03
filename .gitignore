@@ -17,3 +17,4 @@ icon/drafts/
 # внутренняя передача контекста — не публиковать
 HANDOFF.md
 vendor/
+build-test/

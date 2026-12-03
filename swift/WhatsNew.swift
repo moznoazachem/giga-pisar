@@ -8,13 +8,13 @@ import AppKit
 
 /// Что изменилось в ЭТОЙ версии. Обновлять при каждом выпуске вместе с номером.
 let WHATS_NEW: [String] = uiIsRussian ? [
-    "Пока модель распознавания качается, Писарь не записывает впустую, а показывает плашку с причиной",
-    "Мозг не ждёт полторы минуты, если нейронка не запустилась: текст вставляется сразу как распознан",
-    "Обновление строже проверяет описание новой версии",
+    "Новая модель распознавания GigaAM v4: понимает английскую речь на уровне больших современных моделей, русский тоже стал точнее",
+    "Включается в настройках на вкладке «Диктовка», прежняя модель остаётся на диске, вернуться на неё можно одним щелчком",
+    "Длинное тире в надиктованном тексте заменяется на запятую",
 ] : [
-    "While the speech model is downloading, Pisar no longer records in vain: it shows a notice with the reason",
-    "The Brain no longer waits ninety seconds when it failed to start: the text goes in at once as recognized",
-    "The updater checks the description of a new version more strictly",
+    "New speech model GigaAM v4: it understands English speech on par with large modern models, and Russian is more accurate too",
+    "Turn it on in Settings on the Dictation tab; the previous model stays on the disk, one click brings it back",
+    "A long dash in dictated text becomes a comma",
 ]
 
 /// Разбор поля notes из манифеста: словарь по языкам, список или строка.

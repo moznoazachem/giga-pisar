@@ -224,7 +224,7 @@ struct SettingsSidebar: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(L("Гига Писарь", "Giga Pisar"))
                     .font(.system(size: 13, weight: .semibold))
-                Text(L("Версия \(APP_VERSION)", "Version \(APP_VERSION)"))
+                Text(L("Версия \(APP_VERSION)", "Version \(APP_VERSION)") + speechModelNote)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -443,4 +443,10 @@ struct RowDivider: View {
     var body: some View {
         Divider().padding(.leading, 49)
     }
+}
+
+/// Which speech model the app found, next to the version: a test build can run either.
+private var speechModelNote: String {
+    guard let dir = findModelDir(), let name = Recognizer.modelName(in: dir) else { return "" }
+    return name.hasPrefix("v4") ? " · GigaAM v4" : " · GigaAM v3"
 }
