@@ -1,19 +1,19 @@
 {
-  "version": "3.9.15",
+  "version": "3.9.16",
   "downloads": [
-    "https://gitflic.ru/project/moznoazachem/giga/release/29e74e8f-ba1a-4156-aeab-b6397f8427de/48d4baae-1741-45f5-9585-015f482ef817/download",
-    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.15/GigaPisar-3.9.15.zip"
+    "https://gitflic.ru/project/moznoazachem/giga/release/35054f60-b130-491e-bf6a-27ec883e6c03/0c50dd75-1c7a-4268-9421-31c92ef6f36c/download",
+    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.16/GigaPisar-3.9.16.zip"
   ],
   "notes": {
     "ru": [
-      "Пока модель распознавания качается, Писарь не записывает впустую, а показывает плашку с причиной",
-      "Мозг не ждёт полторы минуты, если нейронка не запустилась: текст вставляется сразу как распознан",
-      "Обновление строже проверяет описание новой версии"
+      "Новая модель распознавания GigaAM v4: понимает английскую речь на уровне больших современных моделей, русский тоже стал точнее",
+      "Включается в настройках на вкладке «Диктовка», прежняя модель остаётся на диске, вернуться на неё можно одним щелчком",
+      "Длинное тире в надиктованном тексте заменяется на запятую"
     ],
     "en": [
-      "While the speech model is downloading, Pisar no longer records in vain: it shows a notice with the reason",
-      "The Brain no longer waits ninety seconds when it failed to start: the text goes in at once as recognized",
-      "The updater checks the description of a new version more strictly"
+      "New speech model GigaAM v4: it understands English speech on par with large modern models, and Russian is more accurate too",
+      "Turn it on in Settings on the Dictation tab; the previous model stays on the disk, one click brings it back",
+      "A long dash in dictated text becomes a comma"
     ]
   }
 }
