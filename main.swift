@@ -308,6 +308,41 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         }
     }
 
+    /// Requests from pisar-cli (CommandSocket): the latest dictation, the Brain, hands-free recording.
+    private func handleCommand(_ request: String, reply: @escaping (Bool, String) -> Void) {
+        let latest = recoveredTakes.keys.max()
+        let noDictations = L("диктовок пока нет", "no dictations yet")
+        switch request {
+        case "last":
+            guard let latest, let text = recoveredTakes[latest]?.last else { return reply(false, noDictations) }
+            reply(true, text)
+        case "improve":
+            guard let latest else { return reply(false, noDictations) }
+            guard Brain.shared.ready else { return reply(false, L("мозг не включён", "the Brain is off")) }
+            // The recovery buffer, not History: History is opt-in and may be off.
+            guard let text = recoveredTakes[latest]?.last else { return reply(false, noDictations) }
+            Brain.shared.transform(text, command: "исправь") { out in
+                DispatchQueue.main.async {
+                    if let out { self.saveDictation(out, take: latest); reply(true, out) }
+                    else { reply(false, Brain.shared.failureText(L("Мозг не ответил", "The Brain did not answer"))) }
+                }
+            }
+        case "record start":
+            // From the command line there is no key to hold: the recording always goes hands-free.
+            if !locked { lockRecording(); startRecording() }
+            reply(true, "")
+        case "record stop", "record cancel":
+            guard locked || mic.isRecording else { return reply(false, L("запись не идёт", "not recording")) }
+            stopRecording(abort: request == "record cancel")
+            reply(true, "")
+        case "record toggle":
+            if locked || mic.isRecording { stopRecording(abort: false) } else { lockRecording(); startRecording() }
+            reply(true, "")
+        default:
+            reply(false, L("неизвестный запрос «\(request)»", "unknown request “\(request)”"))
+        }
+    }
+
     func copyDictation(_ text: String) { copyToClipboard(text) }
 
     /// Keep the last 20 dictations in memory (never on disk). On by default.
@@ -493,6 +528,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         loadModel()
         watchMemoryPressure()
         startKeyMonitors()
+        CommandSocket.serve { [weak self] request, reply in
+            guard let self else { return reply(false, "") }
+            self.handleCommand(request, reply: reply)
+        }
         if CommandLine.arguments.contains("--setup") || needsSetup() {
             setupRunning = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in

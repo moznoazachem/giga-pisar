@@ -1,10 +1,10 @@
 #!/bin/sh
-# giga-dict on a throwaway file: add/merge/conflict/remove/broken file/parallel adds.
-# Usage: test-giga-dict.sh BINARY WORKDIR
+# pisar-cli dict on a throwaway file: add/merge/conflict/remove/broken file/parallel adds.
+# Usage: test-pisar-cli-dict.sh BINARY WORKDIR
 set -eu
 bin=$1
 file=$2/dictionary.json
-g() { "$bin" --file "$file" "$@"; }
+g() { "$bin" dict --file "$file" "$@"; }
 want() { [ "$1" = "$2" ] || { echo "FAIL $3: got «$1», want «$2»"; exit 1; }; }
 
 g add --variant "опен эй ай" --variant "open ai" --replacement OpenAI --note компания
@@ -40,7 +40,7 @@ if g list extra 2>/dev/null; then echo "FAIL list accepted an argument"; exit 1;
 # Parallel adds do not lose each other.
 parallel=$2/parallel.json
 i=1
-while [ $i -le 20 ]; do "$bin" --file "$parallel" add --variant "слово$i" --replacement "W$i" & i=$((i + 1)); done
+while [ $i -le 20 ]; do "$bin" dict --file "$parallel" add --variant "слово$i" --replacement "W$i" & i=$((i + 1)); done
 wait
-want "$("$bin" --file "$parallel" list | wc -l | tr -d ' ')" "20" "parallel adds"
-echo "PASS giga-dict: add, merge by note, conflict, remove from all rules, broken file, parallel adds"
+want "$("$bin" dict --file "$parallel" list | wc -l | tr -d ' ')" "20" "parallel adds"
+echo "PASS pisar-cli dict: add, merge by note, conflict, remove from all rules, broken file, parallel adds"

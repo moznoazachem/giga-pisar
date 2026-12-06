@@ -44,7 +44,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 
 SOURCES=(main.swift swift/Ort.swift swift/Features.swift swift/Tokenizer.swift
          swift/Recognizer.swift swift/Audio.swift swift/Mic.swift swift/Sound.swift swift/WavePanel.swift swift/Chips.swift swift/Brain.swift swift/SettingsWindow.swift swift/RowIcon.swift swift/SettingsView.swift swift/SettingsPages.swift swift/SetupWindow.swift swift/CloudBrain.swift swift/KeyboardScene.swift swift/Updates.swift
-         swift/SelfUpdate.swift swift/BrainCheck.swift swift/WhatsNew.swift swift/UpdateWindow.swift swift/Memory.swift swift/FileHash.swift swift/Clipboard.swift swift/RecordingStart.swift swift/Dictionary.swift swift/WordForms.swift swift/DictionaryPage.swift swift/BrainCustomSheets.swift swift/Hesitations.swift swift/HistoryPage.swift)
+         swift/SelfUpdate.swift swift/BrainCheck.swift swift/WhatsNew.swift swift/UpdateWindow.swift swift/Memory.swift swift/FileHash.swift swift/Clipboard.swift swift/RecordingStart.swift swift/Dictionary.swift swift/WordForms.swift swift/DictionaryPage.swift swift/BrainCustomSheets.swift swift/Hesitations.swift swift/HistoryPage.swift swift/CommandSocket.swift)
 
 # универсальный бинарник: Apple Silicon + Intel в одном файле
 echo "── сборка"
@@ -58,13 +58,17 @@ done
 lipo -create build/Giga-arm64 build/Giga-x86_64 -output "$APP/Contents/MacOS/Giga"
 rm build/Giga-arm64 build/Giga-x86_64
 
-# Словарь замен из командной строки: тот же Dictionary.swift, без модели и AppKit.
+# Командная строка: pisar-cli и устаревшая giga-dict. Тот же Dictionary.swift, без модели и AppKit.
 for ARCH in arm64 x86_64; do
     swiftc -O -target $ARCH-apple-macos13.4 -parse-as-library \
-        -o "build/giga-dict-$ARCH" swift/Dictionary.swift cli/giga-dict.swift
+        -o "build/pisar-cli-$ARCH" swift/Dictionary.swift swift/CommandSocket.swift cli/DictCommand.swift cli/pisar-cli.swift
+    swiftc -O -target $ARCH-apple-macos13.4 -parse-as-library \
+        -o "build/giga-dict-$ARCH" swift/Dictionary.swift cli/DictCommand.swift cli/giga-dict.swift
 done
-lipo -create build/giga-dict-arm64 build/giga-dict-x86_64 -output "$APP/Contents/MacOS/giga-dict"
-rm build/giga-dict-arm64 build/giga-dict-x86_64
+for TOOL in pisar-cli giga-dict; do
+    lipo -create "build/$TOOL-arm64" "build/$TOOL-x86_64" -output "$APP/Contents/MacOS/$TOOL"
+    rm "build/$TOOL-arm64" "build/$TOOL-x86_64"
+done
 
 cp Info.plist "$APP/Contents/Info.plist"
 cp icon/Giga.icns "$APP/Contents/Resources/Giga.icns"
@@ -131,6 +135,7 @@ echo "── подпись: $SIGN_ID ${SIGN_FLAGS[*]:-}"
 codesign --force --sign "$SIGN_ID" "${SIGN_FLAGS[@]}" "$APP/Contents/Frameworks/libonnxruntime.$ORT_VER.dylib"
 find "$APP/Contents/Frameworks/llama" -type f \( -name "*.dylib" -o -name "llama-server" \) \
     -exec codesign --force --sign "$SIGN_ID" "${SIGN_FLAGS[@]}" {} \;
+codesign --force --sign "$SIGN_ID" "${SIGN_FLAGS[@]}" --identifier ru.panda.giga.pisar-cli "$APP/Contents/MacOS/pisar-cli"
 codesign --force --sign "$SIGN_ID" "${SIGN_FLAGS[@]}" --identifier ru.panda.giga.giga-dict "$APP/Contents/MacOS/giga-dict"
 codesign --force --sign "$SIGN_ID" "${SIGN_FLAGS[@]}" --entitlements entitlements.plist "$APP"
 

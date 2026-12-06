@@ -1,5 +1,5 @@
 // Settings → Dictionary: the replacement table, a probe line and the
-// "new word" sheet with ready case forms. Same file that giga-dict edits.
+// "new word" sheet with ready case forms. Same file that pisar-cli dict edits.
 
 import AppKit
 import SwiftUI
@@ -164,7 +164,7 @@ private struct DictionaryPageBody: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("Словарь можно править и из Терминала:", "You can also edit the dictionary from the Terminal:"))
-                Text("\"/Applications/Giga Pisar.app/Contents/MacOS/giga-dict\" add --variant \"гит хаб\" --replacement GitHub")
+                Text("\"/Applications/Giga Pisar.app/Contents/MacOS/pisar-cli\" dict add --variant \"гит хаб\" --replacement GitHub")
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
             }
