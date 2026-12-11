@@ -1,19 +1,19 @@
 {
-  "version": "3.9.16",
+  "version": "3.9.17",
   "downloads": [
-    "https://gitflic.ru/project/moznoazachem/giga/release/35054f60-b130-491e-bf6a-27ec883e6c03/0c50dd75-1c7a-4268-9421-31c92ef6f36c/download",
-    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.16/GigaPisar-3.9.16.zip"
+    "https://gitflic.ru/project/moznoazachem/giga/release/95c0545b-b84d-43fb-8da2-370f24802984/fa578a20-677b-4ca6-8f77-5085d4b1535c/download",
+    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.17/GigaPisar-3.9.17.zip"
   ],
   "notes": {
     "ru": [
-      "Новая модель распознавания GigaAM v4: понимает английскую речь на уровне больших современных моделей, русский тоже стал точнее",
-      "Включается в настройках на вкладке «Диктовка», прежняя модель остаётся на диске, вернуться на неё можно одним щелчком",
-      "Длинное тире в надиктованном тексте заменяется на запятую"
+      "Новый раздел настроек «История»: до 20 последних диктовок, каждую можно переслушать, улучшить Мозгом и скопировать",
+      "История и звук включаются отдельными выключателями, изначально оба выключены",
+      "Всё хранится только в памяти, пока Писарь запущен, на диск ничего не пишется"
     ],
     "en": [
-      "New speech model GigaAM v4: it understands English speech on par with large modern models, and Russian is more accurate too",
-      "Turn it on in Settings on the Dictation tab; the previous model stays on the disk, one click brings it back",
-      "A long dash in dictated text becomes a comma"
+      "New Settings section, History: up to 20 recent dictations, each can be replayed, improved by the Brain and copied",
+      "History and audio have separate switches, both are off at first",
+      "Everything stays in memory only while Pisar is running, nothing is written to the disk"
     ]
   }
 }
