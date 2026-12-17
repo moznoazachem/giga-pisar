@@ -12,9 +12,10 @@ enum DictCommand {
 
       path                                  где лежит словарь
       list                                  все правила
-      add --variant ФРАЗА [--variant ФРАЗА…] --replacement ЗАМЕНА [--note ЗАМЕТКА]
-                                            добавить; вариант с той же заменой — ничего не делает,
-                                            с другой — ошибка
+      add --variant ФРАЗА [--variant ФРАЗА…] (--replacement ЗАМЕНА | --drop) [--note ЗАМЕТКА]
+                                            добавить; --drop — вырезать фразу из текста вместе
+                                            с лишней запятой; вариант с той же заменой — ничего
+                                            не делает, с другой — ошибка
       remove ФРАЗА                          убрать вариант из всех правил; опустевшее правило уходит целиком
       test ТЕКСТ                            что получится после замен
 
@@ -43,7 +44,8 @@ enum DictCommand {
                 let dictionary = try read(url)
                 for (i, rule) in dictionary.rules.enumerated() {
                     let note = rule.note.map { "  # \($0)" } ?? ""
-                    print("\(i + 1). \(rule.variants.joined(separator: ", ")) → \(rule.replacement)\(note)")
+                    let effect = rule.drop ? "✂ вырезать" : "→ \(rule.replacement)"
+                    print("\(i + 1). \(rule.variants.joined(separator: ", ")) \(effect)\(note)")
                 }
             case "test":
                 guard rest.count == 1 else { fail("test принимает один текст в кавычках") }
@@ -85,10 +87,16 @@ enum DictCommand {
 
     // MARK: команды
 
-    static func parseAdd(_ args: [String]) throws -> ([String], String, String?) {
-        var variants: [String] = [], replacement: String?, note: String?
+    /// Replacement nil — the phrase is cut out (--drop).
+    static func parseAdd(_ args: [String]) throws -> ([String], String?, String?) {
+        var variants: [String] = [], replacement: String?, note: String?, drop = false
         var i = 0
         while i < args.count {
+            if args[i] == "--drop" {
+                drop = true
+                i += 1
+                continue
+            }
             guard i + 1 < args.count else { throw DictionaryError("у \(args[i]) нет значения") }
             switch args[i] {
             case "--variant": variants.append(args[i + 1])
@@ -103,32 +111,36 @@ enum DictCommand {
             i += 2
         }
         guard !variants.isEmpty else { throw DictionaryError("нужен хотя бы один --variant") }
-        guard let replacement else { throw DictionaryError("нужен --replacement") }
+        guard drop != (replacement != nil) else { throw DictionaryError("нужен либо --replacement, либо --drop") }
         return (variants, replacement, note)
     }
 
     /// Новые варианты дописываются к правилу с той же заменой и той же заметкой,
     /// иначе — новое правило: заметка не теряется.
+    /// Replacement nil — cut the phrase out.
     static func add(_ dictionary: inout ReplacementDictionary, _ variants: [String],
-                    _ replacement: String, _ note: String?) throws {
+                    _ replacement: String?, _ note: String?) throws {
+        func effect(_ rule: DictionaryRule) -> String? { rule.drop ? nil : rule.replacement }
+        func said(_ e: String?) -> String { e.map { "заменяется на «\($0)»" } ?? "вырезается" }
         var fresh: [String] = []
         for variant in variants {
             let key = ReplacementDictionary.key(variant)
             if let rule = dictionary.rules.first(where: { $0.variants.contains { ReplacementDictionary.key($0) == key } }) {
-                guard rule.replacement == replacement else {
-                    throw DictionaryError("«\(variant)» уже заменяется на «\(rule.replacement)»; сначала remove")
+                guard effect(rule) == replacement else {
+                    throw DictionaryError("«\(variant)» уже \(said(effect(rule))); сначала remove")
                 }
                 let unchanged = note.map { $0 != rule.note ? "; заметка не изменена" : "" } ?? ""
-                self.note("«\(variant)» → «\(replacement)» уже есть\(unchanged)")
+                self.note("«\(variant)» уже \(said(replacement))\(unchanged)")
             } else if !fresh.contains(where: { ReplacementDictionary.key($0) == key }) {
                 fresh.append(variant)
             }
         }
         guard !fresh.isEmpty else { return }
-        if let i = dictionary.rules.firstIndex(where: { $0.replacement == replacement && $0.note == note }) {
+        if let i = dictionary.rules.firstIndex(where: { effect($0) == replacement && $0.note == note }) {
             dictionary.rules[i].variants += fresh
         } else {
-            dictionary.rules.append(DictionaryRule(variants: fresh, replacement: replacement, note: note))
+            dictionary.rules.append(DictionaryRule(variants: fresh, replacement: replacement ?? "", note: note,
+                                                   drop: replacement == nil))
         }
         try dictionary.validate()
     }

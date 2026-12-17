@@ -205,6 +205,35 @@ import Foundation
         _ = dict([(["описание"], "Description")]) // «писа» inside a longer word is not the address
         print("PASS reserved «Писарь», control characters refused")
 
+        // Scissors: the phrase is cut out and the seams tidied, as with hesitation sounds.
+        var cutting = ReplacementDictionary(rules: [DictionaryRule(variants: ["это самое"], replacement: "", drop: true),
+                                                    DictionaryRule(variants: ["гит хаб"], replacement: "GitHub")])
+        do { try cutting.validate() } catch { fatalError("drop rule rejected: \(error)") }
+        let c = cutting.compile()
+        expect(c.apply("я, это самое, пошёл в гит хаб"), "я, пошёл в GitHub", "cut between commas keeps one")
+        expect(c.apply("я это самое пошёл"), "я пошёл", "cut in the middle")
+        expect(c.apply("Это самое, давай завтра."), "Давай завтра.", "cut at the start capitalizes")
+        expect(c.apply("давай завтра, это самое."), "давай завтра.", "cut before the end drops the comma")
+        expect(c.apply("это самое"), "", "nothing left")
+        expect(c.apply("этот самоед"), "этот самоед", "whole words only")
+        cutting.rules[0].replacement = "старое"
+        expect(cutting.compile().apply("я это самое пошёл"), "я пошёл", "kept replacement is ignored while cutting")
+        let json = String(decoding: try! cutting.encode(), as: UTF8.self)
+        precondition(json.contains(#""drop" : true"#), "drop is written: \(json)")
+        precondition((try? ReplacementDictionary.decode(Data(json.utf8))) == cutting, "drop round-trips")
+        rejects(#"{"version": 1, "rules": [{"variants": ["x"], "replacement": "", "drop": 1}]}"#, "drop must be a boolean")
+        rejects(#"{"version": 1, "rules": [{"variants": ["x"], "replacement": ""}]}"#, "empty replacement without drop")
+        rejects(#"{"version": 1, "rules": [{"variants": ["x"], "replacement": "", "drop": true}, {"variants": ["X"], "replacement": "y"}]}"#,
+                "same variant cut and replaced")
+        print("PASS scissors: cut, seams, file format")
+
+        // Hesitation sounds go through the same cut.
+        expect(Hesitations.removed("сообщения, э-э, которые"), "сообщения, которые", "hesitation between commas")
+        expect(Hesitations.removed("А-а, просто сразу"), "Просто сразу", "hesitation at the start")
+        expect(Hesitations.removed("завтра, э-э."), "завтра.", "hesitation before the end")
+        expect(Hesitations.removed("в 10 мм"), "в 10 мм", "millimetres stay")
+        print("PASS hesitation sounds")
+
         // Case forms for a new word.
         func forms(_ h: String, _ w: String) -> String {
             WordForms.suggest(heard: h, write: w).map { "\($0.heard)>\($0.write)" }.joined(separator: " ")

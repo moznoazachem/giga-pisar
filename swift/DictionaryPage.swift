@@ -20,6 +20,8 @@ final class DictionaryEditor: ObservableObject {
         var heard: String
         var write: String
         var note: String?
+        /// Scissors: cut the phrase out; `write` is kept for when they are turned off.
+        var drop = false
     }
 
     @Published var rows: [Row] = [] {
@@ -52,7 +54,7 @@ final class DictionaryEditor: ObservableObject {
         defer { loading = false }
         do {
             let d = try Self.load(url)
-            rows = d.rules.map { Row(heard: $0.variants.joined(separator: ", "), write: $0.replacement, note: $0.note) }
+            rows = d.rules.map { Row(heard: $0.variants.joined(separator: ", "), write: $0.replacement, note: $0.note, drop: $0.drop) }
             broken = false
             problem = nil
         } catch {
@@ -69,11 +71,11 @@ final class DictionaryEditor: ObservableObject {
         for row in rows ?? self.rows {
             let variants = row.heard.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             let write = row.write.trimmingCharacters(in: .whitespaces)
-            if variants.isEmpty && write.isEmpty { continue }
-            guard !variants.isEmpty, !write.isEmpty else {
+            if variants.isEmpty && write.isEmpty && !row.drop { continue }
+            guard !variants.isEmpty, row.drop || !write.isEmpty else {
                 throw DictionaryError(L("заполни обе колонки", "fill in both columns"))
             }
-            d.rules.append(DictionaryRule(variants: variants, replacement: write, note: row.note))
+            d.rules.append(DictionaryRule(variants: variants, replacement: write, note: row.note, drop: row.drop))
         }
         try d.validate()
         return d
@@ -196,6 +198,8 @@ private struct DictionaryPageBody: View {
                 }
                 Text(L("Слева то, что Писарь слышит, справа то, как это писать. Несколько вариантов можно через запятую. Пробелы и дефисы внутри слова не важны: «гит хаб» найдёт и «гитхаб», и «гит-хаб».",
                        "On the left is what Pisar hears, on the right how to write it. Several variants go comma-separated. Spaces and hyphens inside do not matter: «гит хаб» also finds «гитхаб» and «гит-хаб»."))
+                Text(L("Ножницы справа вырезают фразу из текста вместе с лишней запятой: «давай, это самое, завтра» станет «давай, завтра».",
+                       "The scissors on the right cut the phrase out of the text, stray comma included: «давай, это самое, завтра» becomes «давай, завтра»."))
                 Text(L("Слово можно взять прямо из последних диктовок: выдели его, щёлкни правой кнопкой и выбери «Добавить в словарь…».",
                        "You can take a word right from recent dictations: select it, right-click and choose Add to Dictionary…"))
             }
@@ -213,8 +217,24 @@ private struct DictionaryPageBody: View {
                         TextField("", text: $row.heard).textFieldStyle(.plain)
                     }
                     TableColumn(L("Писать так", "Write as")) { $row in
-                        TextField("", text: $row.write).textFieldStyle(.plain)
+                        if row.drop {
+                            Text("—").foregroundStyle(.secondary)
+                        } else {
+                            TextField("", text: $row.write).textFieldStyle(.plain)
+                        }
                     }
+                    TableColumn("") { $row in
+                        Button { row.drop.toggle() } label: {
+                            Image(systemName: "scissors")
+                                .foregroundStyle(row.drop ? sys(.systemOrange) : Color.secondary.opacity(0.45))
+                        }
+                        .buttonStyle(.borderless)
+                        .focusable(false)
+                        .help(row.drop ? L("Писать по замене", "Use the replacement")
+                                       : L("Вырезать фразу из текста", "Cut the phrase out of the text"))
+                        .accessibilityLabel(L("Вырезать", "Cut out"))
+                    }
+                    .width(24)
                 } rows: {
                     ForEach($editor.rows) { TableRow($0) }
                 }

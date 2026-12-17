@@ -20,9 +20,9 @@ for optimization in debug optimized; do
     "$test_dir/brain-check"
     swiftc $flags -parse-as-library swift/WavePanel.swift scripts/test-ax-budget.swift -o "$test_dir/ax"
     "$test_dir/ax"
-    swiftc $flags -parse-as-library swift/Dictionary.swift swift/WordForms.swift scripts/test-dictionary.swift -o "$test_dir/dictionary"
+    swiftc $flags -parse-as-library swift/Dictionary.swift swift/TextCut.swift swift/Hesitations.swift swift/WordForms.swift scripts/test-dictionary.swift -o "$test_dir/dictionary"
     "$test_dir/dictionary"
-    swiftc $flags -parse-as-library swift/Dictionary.swift swift/CommandSocket.swift cli/DictCommand.swift cli/pisar-cli.swift \
+    swiftc $flags -parse-as-library swift/Dictionary.swift swift/TextCut.swift swift/CommandSocket.swift cli/DictCommand.swift cli/pisar-cli.swift \
         -o "$test_dir/pisar-cli"
     mkdir "$test_dir/dict-$optimization"
     sh scripts/test-pisar-cli-dict.sh "$test_dir/pisar-cli" "$test_dir/dict-$optimization"

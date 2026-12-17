@@ -20,6 +20,14 @@ g list | grep -q "# вторая тема" || { echo "FAIL note lost"; exit 1; }
 g add --variant "оупенэйай" --replacement OpenAI --note компания
 want "$(g list | sed -n 1p)" "1. опен эй ай, open ai, оупенэйай → OpenAI  # компания" "same note merges"
 
+# --drop cuts the phrase out; it conflicts with a replacement of the same variant.
+g add --variant "это самое" --drop
+want "$(g test 'давай, это самое, завтра')" "давай, завтра" "drop"
+want "$(g list | tail -1)" "3. это самое ✂ вырезать" "drop in list"
+if g add --variant "это самое" --replacement x 2>/dev/null; then echo "FAIL drop/replacement conflict accepted"; exit 1; fi
+if g add --variant "open ai" --drop 2>/dev/null; then echo "FAIL replacement/drop conflict accepted"; exit 1; fi
+if g add --variant y --drop --replacement x 2>/dev/null; then echo "FAIL --drop with --replacement accepted"; exit 1; fi
+
 # remove drops the variant from every rule that has it.
 printf '%s' '{"version": 1, "rules": [
   {"variants": ["Кот", "киса"], "replacement": "Cat", "note": "один"},
@@ -43,4 +51,4 @@ i=1
 while [ $i -le 20 ]; do "$bin" dict --file "$parallel" add --variant "слово$i" --replacement "W$i" & i=$((i + 1)); done
 wait
 want "$("$bin" dict --file "$parallel" list | wc -l | tr -d ' ')" "20" "parallel adds"
-echo "PASS pisar-cli dict: add, merge by note, conflict, remove from all rules, broken file, parallel adds"
+echo "PASS pisar-cli dict: add, merge by note, conflict, drop, remove from all rules, broken file, parallel adds"

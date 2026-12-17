@@ -1,4 +1,4 @@
-// Словарь замен: что распознаётся не так → как это писать.
+// Словарь замен: что распознаётся не так → как это писать или что вырезать.
 // Общее ядро для приложения и giga-dict: формат файла, проверка и замена.
 // Только Foundation.
 
@@ -8,6 +8,9 @@ struct DictionaryRule: Equatable {
     var variants: [String]
     var replacement: String
     var note: String?
+    /// Cut the phrase out instead of replacing it. The replacement stays in the
+    /// file, so turning the scissors off brings it back.
+    var drop = false
 }
 
 struct DictionaryError: Error, CustomStringConvertible {
@@ -51,7 +54,7 @@ struct ReplacementDictionary: Equatable {
         for (i, item) in list.enumerated() {
             let at = "правило \(i + 1)"
             guard let obj = item as? [String: Any] else { throw DictionaryError("\(at): должно быть объектом") }
-            try onlyKeys(obj, ["variants", "replacement", "note"], at: at)
+            try onlyKeys(obj, ["variants", "replacement", "note", "drop"], at: at)
             guard let variants = obj["variants"] as? [Any] else {
                 throw DictionaryError("\(at): variants должен быть массивом строк")
             }
@@ -67,7 +70,12 @@ struct ReplacementDictionary: Equatable {
                 guard let s = raw as? String else { throw DictionaryError("\(at): note должен быть строкой") }
                 note = s
             }
-            rules.append(DictionaryRule(variants: strings, replacement: replacement, note: note))
+            var drop = false
+            if let raw = obj["drop"] {
+                guard let n = raw as? NSNumber, isBool(n) else { throw DictionaryError("\(at): drop должен быть true или false") }
+                drop = n.boolValue
+            }
+            rules.append(DictionaryRule(variants: strings, replacement: replacement, note: note, drop: drop))
         }
         let dictionary = ReplacementDictionary(rules: rules)
         try dictionary.validate()
@@ -79,6 +87,7 @@ struct ReplacementDictionary: Equatable {
         let list: [[String: Any]] = rules.map { rule in
             var obj: [String: Any] = ["variants": rule.variants, "replacement": rule.replacement]
             if let note = rule.note { obj["note"] = note }
+            if rule.drop { obj["drop"] = true }
             return obj
         }
         let root: [String: Any] = ["version": Self.version, "rules": list]
@@ -158,14 +167,14 @@ struct ReplacementDictionary: Equatable {
         guard rules.reduce(0, { $0 + $1.variants.count }) <= Self.maxVariants else {
             throw DictionaryError("вариантов больше \(Self.maxVariants)")
         }
-        var seen: [String: String] = [:]
+        var seen: [String: String?] = [:] // nil — вырезается
         for (i, rule) in rules.enumerated() {
             let at = "правило \(i + 1)"
             guard !rule.variants.isEmpty else { throw DictionaryError("\(at): нет ни одного варианта") }
             guard (rule.note?.count ?? 0) <= Self.maxNoteLength else {
                 throw DictionaryError("\(at): заметка длиннее \(Self.maxNoteLength) знаков")
             }
-            guard !rule.replacement.isEmpty else { throw DictionaryError("\(at): пустая замена") }
+            guard rule.drop || !rule.replacement.isEmpty else { throw DictionaryError("\(at): пустая замена") }
             guard !Self.hasControl(rule.replacement), !rule.variants.contains(where: Self.hasControl) else {
                 throw DictionaryError("\(at): переносы строк и служебные символы в словаре нельзя")
             }
@@ -182,10 +191,12 @@ struct ReplacementDictionary: Equatable {
                     throw DictionaryError("\(at): вариант длиннее \(Self.maxVariantLength) знаков")
                 }
                 let key = Self.key(variant)
-                if let other = seen[key], other != rule.replacement {
-                    throw DictionaryError("вариант «\(normalized)» заменяется и на «\(other)», и на «\(rule.replacement)»")
+                let effect: String? = rule.drop ? nil : rule.replacement
+                if let other = seen[key], other != effect {
+                    func said(_ e: String?) -> String { e.map { "заменяется на «\($0)»" } ?? "вырезается" }
+                    throw DictionaryError("вариант «\(normalized)» в одном правиле \(said(other)), в другом \(said(effect))")
                 }
-                seen[key] = rule.replacement
+                seen[key] = effect
             }
         }
     }
@@ -196,7 +207,7 @@ struct ReplacementDictionary: Equatable {
     struct Compiled {
         fileprivate struct Entry {
             let pattern: [String]    // вариант по знакам, каждый без учёта регистра
-            let replacement: String
+            let replacement: String? // nil — вырезать
         }
         fileprivate let byFirst: [String: [Entry]]
 
@@ -208,17 +219,25 @@ struct ReplacementDictionary: Equatable {
             let chars = Array(text.precomposedStringWithCanonicalMapping)
             let keys = chars.map { ReplacementDictionary.folded(String($0)) }
             var out = ""
+            var cuts: [NSRange] = []
             var i = 0
             while i < chars.count {
                 if let (entry, end) = match(at: i, chars: chars, keys: keys) {
-                    out += entry.replacement
+                    if let replacement = entry.replacement {
+                        out += replacement
+                    } else {
+                        // The phrase stays in place for now: TextCut needs it to tidy the seams.
+                        let phrase = String(chars[i..<end])
+                        cuts.append(NSRange(location: out.utf16.count, length: phrase.utf16.count))
+                        out += phrase
+                    }
                     i = end
                 } else {
                     out.append(chars[i])
                     i += 1
                 }
             }
-            return out
+            return TextCut.cut(out, cuts)
         }
 
         private func match(at i: Int, chars: [Character], keys: [String]) -> (Entry, Int)? {
@@ -260,13 +279,13 @@ struct ReplacementDictionary: Equatable {
         var used = Set<String>()
         for rule in rules {
             // validate() refuses these; a rule that slipped in anyway still never runs.
-            if Self.hasControl(rule.replacement) || Self.mentionsReserved(rule.replacement) { continue }
+            if !rule.drop, Self.hasControl(rule.replacement) || Self.mentionsReserved(rule.replacement) { continue }
             for variant in rule.variants where !Self.hasControl(variant) && !Self.mentionsReserved(variant) {
                 let key = Self.key(variant)
                 guard used.insert(key).inserted else { continue }
                 let pattern = Self.pattern(Self.normalizedVariant(variant))
                 guard let first = pattern.first else { continue }
-                byFirst[first, default: []].append(Compiled.Entry(pattern: pattern, replacement: rule.replacement))
+                byFirst[first, default: []].append(Compiled.Entry(pattern: pattern, replacement: rule.drop ? nil : rule.replacement))
             }
         }
         for (k, list) in byFirst {
