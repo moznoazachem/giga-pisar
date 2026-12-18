@@ -220,10 +220,13 @@ struct ReplacementDictionary: Equatable {
             let keys = chars.map { ReplacementDictionary.folded(String($0)) }
             var out = ""
             var cuts: [NSRange] = []
+            var asWritten: Set<Int> = []
             var i = 0
             while i < chars.count {
                 if let (entry, end) = match(at: i, chars: chars, keys: keys) {
                     if let replacement = entry.replacement {
+                        // Inserted as written: a cut before it must not capitalize "iPhone".
+                        asWritten.insert(out.utf16.count)
                         out += replacement
                     } else {
                         // The phrase stays in place for now: TextCut needs it to tidy the seams.
@@ -237,7 +240,7 @@ struct ReplacementDictionary: Equatable {
                     i += 1
                 }
             }
-            return TextCut.cut(out, cuts)
+            return TextCut.cut(out, cuts, asWritten: asWritten)
         }
 
         private func match(at i: Int, chars: [Character], keys: [String]) -> (Entry, Int)? {

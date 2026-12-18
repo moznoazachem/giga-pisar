@@ -226,6 +226,17 @@ import Foundation
         rejects(#"{"version": 1, "rules": [{"variants": ["x"], "replacement": "", "drop": true}, {"variants": ["X"], "replacement": "y"}]}"#,
                 "same variant cut and replaced")
         print("PASS scissors: cut, seams, file format")
+        // After an opening quote, a dash or a colon the cut takes its comma along.
+        let k = ReplacementDictionary(rules: [DictionaryRule(variants: ["короче"], replacement: "", drop: true),
+                                              DictionaryRule(variants: ["айфон"], replacement: "iPhone")]).compile()
+        expect(k.apply("«Короче, я пошёл»"), "«Я пошёл»", "cut after an opening quote")
+        expect(k.apply("Он сказал: короче, идём"), "Он сказал: идём", "cut after a colon")
+        expect(k.apply("Пойдём — короче, быстро"), "Пойдём — быстро", "cut after a dash")
+        expect(k.apply("Короче — я пошёл"), "Я пошёл", "cut before a dash at the start")
+        // A replacement is inserted as written, even where a cut would capitalize.
+        expect(k.apply("Короче, айфон сломался"), "iPhone сломался", "replacement keeps its case after a cut")
+        expect(k.apply("Короче, я пошёл"), "Я пошёл", "plain text still gets its capital")
+        print("PASS scissors: opening punctuation, replacement case")
 
         // Hesitation sounds go through the same cut.
         expect(Hesitations.removed("сообщения, э-э, которые"), "сообщения, которые", "hesitation between commas")

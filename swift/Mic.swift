@@ -557,6 +557,9 @@ private final class InputUnit {
                AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &variable) == noErr {
                 largest = max(largest, variable)
             }
+            // A device may advertise a huge top of the range; the ring is sized from this
+            // value for every channel, so it is kept within reason.
+            largest = max(max(slice, io), min(largest, 8192))
             if largest > slice {
                 let status = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
                                                   kAudioUnitScope_Global, 0, &largest, size)
