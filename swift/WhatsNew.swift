@@ -8,13 +8,15 @@ import AppKit
 
 /// Что изменилось в ЭТОЙ версии. Обновлять при каждом выпуске вместе с номером.
 let WHATS_NEW: [String] = uiIsRussian ? [
-    "Новый раздел настроек «История»: до 20 последних диктовок, каждую можно переслушать, улучшить Мозгом и скопировать",
-    "История и звук включаются отдельными выключателями, изначально оба выключены",
-    "Всё хранится только в памяти, пока Писарь запущен, на диск ничего не пишется",
+    "Словарь умеет вырезать фразы: нажмите ножницы в строке словаря, и слово-паразит будет пропадать из текста сразу, без Мозга",
+    "Писарем можно управлять из командной строки командой pisar-cli: запись и текст последней диктовки для своих сочетаний клавиш и скриптов",
+    "Управление из командной строки изначально выключено, включается в настройках, раздел «Основные»",
+    "Микрофон: запас на большие порции звука и запись в журнал, если часть звука потерялась",
 ] : [
-    "New Settings section, History: up to 20 recent dictations, each can be replayed, improved by the Brain and copied",
-    "History and audio have separate switches, both are off at first",
-    "Everything stays in memory only while Pisar is running, nothing is written to the disk",
+    "The dictionary can cut phrases out: click the scissors in a dictionary row, and the filler word disappears from the text at once, without the Brain",
+    "Pisar can be driven from the command line with pisar-cli: recording and the text of the last dictation for your own shortcuts and scripts",
+    "Control from the command line is off at first, turn it on in Settings, General",
+    "Microphone: headroom for large chunks of audio and a log line if some audio was lost",
 ]
 
 /// Разбор поля notes из манифеста: словарь по языкам, список или строка.
