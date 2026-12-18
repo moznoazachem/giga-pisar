@@ -1,19 +1,21 @@
 {
-  "version": "3.9.17",
+  "version": "3.9.18",
   "downloads": [
-    "https://gitflic.ru/project/moznoazachem/giga/release/95c0545b-b84d-43fb-8da2-370f24802984/fa578a20-677b-4ca6-8f77-5085d4b1535c/download",
-    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.17/GigaPisar-3.9.17.zip"
+    "https://gitflic.ru/project/moznoazachem/giga/release/f9d4468a-f79a-4551-bb61-0df3f6da1c75/62dff111-8970-47ae-8a8e-fbf78ee5268b/download",
+    "https://github.com/moznoazachem/giga-pisar/releases/download/v3.9.18/GigaPisar-3.9.18.zip"
   ],
   "notes": {
     "ru": [
-      "Новый раздел настроек «История»: до 20 последних диктовок, каждую можно переслушать, улучшить Мозгом и скопировать",
-      "История и звук включаются отдельными выключателями, изначально оба выключены",
-      "Всё хранится только в памяти, пока Писарь запущен, на диск ничего не пишется"
+      "Словарь умеет вырезать фразы: нажмите ножницы в строке словаря, и слово-паразит будет пропадать из текста сразу, без Мозга",
+      "Писарем можно управлять из командной строки командой pisar-cli: запись и текст последней диктовки для своих сочетаний клавиш и скриптов",
+      "Управление из командной строки изначально выключено, включается в настройках, раздел «Основные»",
+      "Микрофон: запас на большие порции звука и запись в журнал, если часть звука потерялась"
     ],
     "en": [
-      "New Settings section, History: up to 20 recent dictations, each can be replayed, improved by the Brain and copied",
-      "History and audio have separate switches, both are off at first",
-      "Everything stays in memory only while Pisar is running, nothing is written to the disk"
+      "The dictionary can cut phrases out: click the scissors in a dictionary row, and the filler word disappears from the text at once, without the Brain",
+      "Pisar can be driven from the command line with pisar-cli: recording and the text of the last dictation for your own shortcuts and scripts",
+      "Control from the command line is off at first, turn it on in Settings, General",
+      "Microphone: headroom for large chunks of audio and a log line if some audio was lost"
     ]
   }
 }
