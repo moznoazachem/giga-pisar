@@ -1,10 +1,10 @@
-// Словарь замен из командной строки: pisar-cli dict и устаревшая giga-dict.
-// Собирается build.sh вместе с swift/Dictionary.swift.
+// The replacement dictionary from the command line: pisar-cli dict and the old giga-dict.
+// Built by build.sh together with swift/Dictionary.swift.
 
 import Foundation
 
 enum DictCommand {
-    /// Как назвать себя в справке и ошибках.
+    /// What to call itself in the help and in errors.
     static var tool = "pisar-cli dict"
 
     static var usage: String { """
@@ -75,9 +75,9 @@ enum DictCommand {
         FileHandle.standardError.write(Data("\(tool): \(message)\n".utf8))
     }
 
-    // MARK: файл
+    // MARK: file
 
-    /// Нет файла — пустой словарь. Битый — ошибка: ни читать дальше, ни перезаписывать.
+    /// No file: an empty dictionary. A broken one is an error: neither read on nor overwritten.
     static func read(_ url: URL) throws -> ReplacementDictionary {
         guard let data = try DictionaryStore.read(url) else { return ReplacementDictionary() }
         do { return try ReplacementDictionary.decode(data) } catch {
@@ -85,7 +85,7 @@ enum DictCommand {
         }
     }
 
-    // MARK: команды
+    // MARK: commands
 
     /// Replacement nil — the phrase is cut out (--drop).
     static func parseAdd(_ args: [String]) throws -> ([String], String?, String?) {
@@ -115,8 +115,8 @@ enum DictCommand {
         return (variants, replacement, note)
     }
 
-    /// Новые варианты дописываются к правилу с той же заменой и той же заметкой,
-    /// иначе — новое правило: заметка не теряется.
+    /// New variants join the rule with the same replacement and the same note,
+    /// otherwise a new rule is made: the note is not lost.
     /// Replacement nil — cut the phrase out.
     static func add(_ dictionary: inout ReplacementDictionary, _ variants: [String],
                     _ replacement: String?, _ note: String?) throws {
@@ -145,7 +145,7 @@ enum DictCommand {
         try dictionary.validate()
     }
 
-    /// Убирает вариант из всех правил: одинаковый вариант с одной заменой может стоять в нескольких.
+    /// Removes the variant from every rule: the same variant with one replacement may stand in several.
     static func remove(_ dictionary: inout ReplacementDictionary, _ variant: String) throws {
         let key = ReplacementDictionary.key(variant)
         let before = dictionary.rules

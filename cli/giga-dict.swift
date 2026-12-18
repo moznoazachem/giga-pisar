@@ -1,5 +1,5 @@
-// giga-dict: устарела, то же самое делает pisar-cli dict. Оставлена ради старых вызовов.
-// Лежит в бандле: "/Applications/Giga Pisar.app/Contents/MacOS/giga-dict".
+// giga-dict: outdated, pisar-cli dict does the same. Kept for old calls.
+// Lives in the bundle: "/Applications/Giga Pisar.app/Contents/MacOS/giga-dict".
 
 import Foundation
 

@@ -359,6 +359,9 @@ final class WaveView: NSView {
     var lockedSince: Date? {
         didSet { if lockedSince != oldValue { needsDisplay = true } }
     }
+    /// The hands-free recording was started by pisar-cli: a terminal in place of the lock,
+    /// for as long as it runs, so the person sees who started it.
+    var fromCommandLine = false { didSet { if fromCommandLine != oldValue { needsDisplay = true } } }
     static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
     /// Пока мозг работает, по надписи бежит блик: сообщение висит
@@ -664,8 +667,8 @@ final class WaveView: NSView {
 
     private func drawLock(in r: NSRect) {
         let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            .applying(.init(paletteColors: [.systemBlue]))
-        guard let img = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?
+            .applying(.init(paletteColors: [fromCommandLine ? .systemOrange : .systemBlue]))
+        guard let img = NSImage(systemSymbolName: fromCommandLine ? "terminal.fill" : "lock.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(cfg) else { return }
         let s = img.size
         img.draw(in: NSRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2,
@@ -801,7 +804,8 @@ final class WavePanel {
     }
 
     /// Hands-free recording started (since: when) or ended (nil).
-    func lock(since: Date?) {
+    func lock(since: Date?, fromCommandLine: Bool = false) {
+        view.fromCommandLine = since != nil && fromCommandLine
         view.lockedSince = since
         guard panel.isVisible, view.text == nil else { return }
         resize(to: barsSize)

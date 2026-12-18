@@ -321,27 +321,115 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard Brain.shared.ready else { return reply(false, L("мозг не включён", "the Brain is off")) }
             // The recovery buffer, not History: History is opt-in and may be off.
             guard let text = recoveredTakes[latest]?.last else { return reply(false, noDictations) }
+            // One at a time: a script in a loop must not pile requests onto the Brain.
+            guard !commandImproving else { return reply(false, L("мозг ещё правит прошлую диктовку", "the Brain is still editing the previous dictation")) }
+            commandImproving = true
             Brain.shared.transform(text, command: "исправь") { out in
                 DispatchQueue.main.async {
-                    if let out { self.saveDictation(out, take: latest); reply(true, out) }
-                    else { reply(false, Brain.shared.failureText(L("Мозг не ответил", "The Brain did not answer"))) }
+                    self.commandImproving = false
+                    guard let out else { return reply(false, Brain.shared.failureText(L("Мозг не ответил", "The Brain did not answer"))) }
+                    // Erased meanwhile: it must not come back.
+                    guard self.recoveredTakes[latest] != nil else { return reply(false, L("диктовка стёрта", "the dictation was erased")) }
+                    self.saveDictation(out, take: latest)
+                    reply(true, out)
                 }
             }
         case "record start":
-            // From the command line there is no key to hold: the recording always goes hands-free.
-            if !locked { lockRecording(); startRecording() }
-            reply(true, "")
+            startFromCommandLine(reply)
         case "record stop", "record cancel":
             guard locked || mic.isRecording else { return reply(false, L("запись не идёт", "not recording")) }
             stopRecording(abort: request == "record cancel")
             reply(true, "")
         case "record toggle":
-            if locked || mic.isRecording { stopRecording(abort: false) } else { lockRecording(); startRecording() }
-            reply(true, "")
+            if locked || mic.isRecording { stopRecording(abort: false); reply(true, "") } else { startFromCommandLine(reply) }
         default:
             reply(false, L("неизвестный запрос «\(request)»", "unknown request “\(request)”"))
         }
     }
+
+    /// From the command line there is no key to hold: the recording always goes hands-free.
+    /// Nothing is locked until it is certain the recording will start, and the answer says why not.
+    private func startFromCommandLine(_ reply: @escaping (Bool, String) -> Void) {
+        if locked { return reply(true, "") }
+        // Held by the key right now: it simply goes on by itself, as after a double press.
+        if mic.isRecording { lockRecording(); return reply(true, "") }
+        // Nobody would see the sign on the screen: no listening to a room behind a locked Mac.
+        guard !screenLockedOrAsleep() else {
+            return reply(false, L("экран заблокирован или погашен: запись из командной строки не начинается",
+                                  "the screen is locked or off: no recording from the command line"))
+        }
+        guard findModelDir() != nil else {
+            return reply(false, L("нет модели распознавания: откройте Гига Писарь и скачайте её",
+                                  "no speech model: open Giga Pisar and download it"))
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return reply(false, L("Гига Писарю не разрешён микрофон: откройте его настройки, «Доступы»",
+                                  "Giga Pisar has no microphone access: open its Settings, Permissions"))
+        }
+        commandRecording = true
+        lockRecording()
+        startRecording()
+        reply(true, "")
+    }
+
+    /// A recording started by pisar-cli is under way: the pill shows it the whole time.
+    private var commandRecording = false
+    private var commandImproving = false
+
+    static let commandLineKey = "commandLineControl"
+
+    /// "Control from the command line" in Settings. Off unless the person turned it on.
+    var commandLineControl: Bool { UserDefaults.standard.bool(forKey: Self.commandLineKey) }
+
+    /// The switch in Settings. Turning it on asks first: with it any program run by the person
+    /// can record through Pisar's microphone permission.
+    func askCommandLineControl(_ on: Bool) {
+        if on {
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.icon = NSImage(named: NSImage.cautionName)
+            a.messageText = L("Разрешить управление из командной строки?", "Allow control from the command line?")
+            a.informativeText = L("Любая программа на вашем маке сможет включить запись и прочитать распознанный текст без отдельного разрешения на микрофон.",
+                                  "Any program on your Mac will be able to start a recording and read the recognized text without a microphone permission of its own.")
+            // "Cancel" comes first, so Return turns nothing on.
+            a.addButton(withTitle: L("Отмена", "Cancel"))
+            a.addButton(withTitle: L("Разрешить", "Allow"))
+            NSApp.activate(ignoringOtherApps: true)
+            guard a.runModal() == .alertSecondButtonReturn else { return }
+        }
+        UserDefaults.standard.set(on, forKey: Self.commandLineKey)
+        applyCommandLineControl()
+    }
+
+    /// The socket exists only while the setting is on.
+    private func applyCommandLineControl() {
+        guard commandLineControl else { return CommandSocket.stop() }
+        CommandSocket.serve { [weak self] request, reply in
+            guard let self else { return reply(false, "") }
+            self.handleCommand(request, reply: reply)
+        }
+    }
+
+    private func screenLockedOrAsleep() -> Bool {
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return true }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
+    /// The screen locked or went dark during a recording from the command line: it is thrown away.
+    private func watchScreenForCommandRecording() {
+        let drop: (Notification) -> Void = { [weak self] _ in
+            guard let self, self.commandRecording else { return }
+            NSLog("Гига Писарь: screen locked or asleep, command-line recording canceled")
+            self.stopRecording(abort: true)
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"),
+                                                            object: nil, queue: .main, using: drop)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification,
+                                                          object: nil, queue: .main, using: drop)
+    }
+
+    @objc func openGeneralSettings() { settings.show(tab: .general) }
 
     func copyDictation(_ text: String) { copyToClipboard(text) }
 
@@ -528,10 +616,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         loadModel()
         watchMemoryPressure()
         startKeyMonitors()
-        CommandSocket.serve { [weak self] request, reply in
-            guard let self else { return reply(false, "") }
-            self.handleCommand(request, reply: reply)
-        }
+        applyCommandLineControl()
+        watchScreenForCommandRecording()
         if CommandLine.arguments.contains("--setup") || needsSetup() {
             setupRunning = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -764,6 +850,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         } else if let upd = updateAvailable {
             menu.addItem(mkItem(L("Доступна версия \(upd), обновить", "Version \(upd) Available, Update"),
                                 icon: "arrow.down.circle", action: #selector(offerUpdate)))
+        }
+        if commandLineControl {
+            // Seen every time the menu opens: whoever turned it on and forgot is reminded.
+            let item = mkItem(L("Управление из командной строки включено", "Control from the Command Line Is On"),
+                              sub: L("любая программа может включить запись · нажми, чтобы открыть настройки",
+                                     "any program can start a recording · click to open Settings"),
+                              icon: "exclamationmark.triangle.fill", action: #selector(openGeneralSettings))
+            let yellow = NSImage.SymbolConfiguration(paletteColors: [.systemYellow])
+            if let image = item.image?.withSymbolConfiguration(yellow) {
+                image.isTemplate = false
+                item.image = image
+            }
+            menu.addItem(item)
         }
         let prefs = mkItem(L("Настройки…", "Settings…"), sub: L("клавиша, звук, облако и всё остальное", "key, sound, cloud and everything else"),
                            icon: "gearshape", action: #selector(openSettings))
@@ -1900,6 +1999,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard let self, self.recordingContext === recording else { return }
             if let error {
                 self.recordingContext = nil
+                // Nothing is being recorded: the command line's hands-free state must not linger.
+                if self.commandRecording { self.endHandsFree() }
                 NSLog("Гига Писарь: микрофон не завёлся — \(error)")
                 self.refreshWorkState()
                 Toast.shared.show(L("Микрофон не завёлся — звук не идёт. Проверь микрофон в настройках системы.",
@@ -1912,9 +2013,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             self.cancelled = false
             self.hushSound()
             self.setState(.rec)
-            if self.waveEnabled {
+            // A recording from the command line always shows the pill, wave switched off or not.
+            if self.waveEnabled || self.commandRecording {
                 self.wave.show(near: WavePanel.place == .cursor ? typingAnchor() : NSEvent.mouseLocation)
-                if self.locked { self.wave.lock(since: self.lockedAt); self.hintHandsFree() }
+                if self.locked { self.wave.lock(since: self.lockedAt, fromCommandLine: self.commandRecording) }
+                if self.commandRecording {
+                    Toast.shared.show(L("Запись начата из командной строки", "Recording started from the command line"), seconds: 6)
+                } else if self.locked {
+                    self.hintHandsFree()
+                }
             }
         }
         captureSelection(recording)
@@ -2030,8 +2137,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         locked = true
         lockedAt = Date()
         NSLog("Гига Писарь: hands-free recording")
-        if waveEnabled { wave.lock(since: lockedAt) }
-        if state == .rec { hintHandsFree() }
+        if waveEnabled || commandRecording { wave.lock(since: lockedAt, fromCommandLine: commandRecording) }
+        if state == .rec, !commandRecording { hintHandsFree() }
         startKeyTap()
         handsFreeTimer?.invalidate()
         handsFreeTimer = Timer.scheduledTimer(withTimeInterval: Self.handsFreeLimit, repeats: false) { [weak self] _ in
@@ -2056,6 +2163,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     }
 
     private func endHandsFree() {
+        commandRecording = false
         locked = false
         lockedAt = nil
         handsFreeTimer?.invalidate()

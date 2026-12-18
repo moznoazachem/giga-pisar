@@ -46,6 +46,28 @@ struct GeneralPage: View {
                     Button(L("Открыть…", "Open…")) { app.showPermissions() }
                 }
             }
+
+            // Last and apart: almost nobody needs it, and it is not to be switched on in passing.
+            SettingsGroup(L("Для опытных", "Advanced")) {
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsRow(icon: "exclamationmark.triangle.fill", color: sys(.systemYellow),
+                                title: L("Управление из командной строки", "Control from the Command Line"),
+                                subtitle: L("Позволяет запускать и останавливать запись и получать текст последней диктовки командой pisar-cli. Удобно для своих сочетаний клавиш и скриптов.",
+                                            "Lets the pisar-cli command start and stop a recording and get the text of the last dictation. Handy for your own shortcuts and scripts.")) {
+                        Toggle("", isOn: Binding(get: { app.commandLineControl },
+                                                 set: { on in model.act { app.askCommandLineControl(on) } }))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    }
+                    Text(L("Пока это включено, любая программа на вашем маке может включить запись и прочитать распознанный текст без отдельного разрешения на микрофон. Включайте, только если пользуетесь pisar-cli и доверяете программам, которые у вас установлены.",
+                           "While this is on, any program on your Mac can start a recording and read the recognized text without a microphone permission of its own. Turn it on only if you use pisar-cli and trust the programs you have installed."))
+                        .font(.callout)
+                        .foregroundStyle(sys(.systemOrange))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 49)   // row padding 16 + icon 22 + gap 11
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 10)
+                }
+            }
         }
     }
 }

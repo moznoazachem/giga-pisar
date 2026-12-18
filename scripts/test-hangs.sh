@@ -26,6 +26,9 @@ for optimization in debug optimized; do
         -o "$test_dir/pisar-cli"
     mkdir "$test_dir/dict-$optimization"
     sh scripts/test-pisar-cli-dict.sh "$test_dir/pisar-cli" "$test_dir/dict-$optimization"
+    swiftc $flags -parse-as-library swift/CommandSocket.swift scripts/test-command-socket.swift -o "$test_dir/socket-server"
+    mkdir "$test_dir/socket-$optimization"
+    sh scripts/test-command-socket.sh "$test_dir/socket-server" "$test_dir/pisar-cli" "$test_dir/socket-$optimization"
 done
 git diff --check
 git diff | shasum -a 256
