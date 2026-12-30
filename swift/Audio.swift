@@ -62,13 +62,13 @@ enum Audio {
         try? data.write(to: URL(fileURLWithPath: path))
     }
 
-    /// Середины пауз — кандидаты в точки разреза.
+    /// Середины пауз, в отсчётах, — кандидаты в точки разреза.
     /// Повторяет ffmpeg silencedetect: тише порога дольше заданного времени.
     static func silences(_ x: [Float], rate: Int,
-                         noiseDb: Float = -35, minSeconds: Double = 0.3) -> [Double] {
+                         noiseDb: Float = -35, minSeconds: Double = 0.3) -> [Int] {
         let threshold = powf(10.0, noiseDb / 20.0)
         let minRun = Int(minSeconds * Double(rate))
-        var points: [Double] = []
+        var points: [Int] = []
         var start = -1
 
         for i in 0..<x.count {
@@ -76,7 +76,7 @@ enum Audio {
                 if start < 0 { start = i }
             } else if start >= 0 {
                 if i - start >= minRun {
-                    points.append(Double(start + i) / 2.0 / Double(rate))
+                    points.append((start + i) / 2)
                 }
                 start = -1
             }
@@ -84,19 +84,35 @@ enum Audio {
         return points
     }
 
-    /// Границы кусков: не длиннее предела, разрез — по последней паузе перед ним.
-    static func chunkBounds(total: Double, silences: [Double],
-                            maxChunk: Double) -> [(Double, Double)] {
-        var bounds: [(Double, Double)] = []
-        var pos = 0.0
-        while total - pos > maxChunk {
-            let candidates = silences.filter { $0 > pos + 3 && $0 <= pos + maxChunk }
-            let cut = candidates.last ?? (pos + maxChunk)
-            bounds.append((pos, cut))
+    /// Границы кусков в отсчётах: не длиннее предела, разрез — по последней паузе
+    /// перед ним, а без пауз — по самому тихому месту перед ним.
+    static func chunkBounds(_ x: [Float], rate: Int, noiseDb: Float = -35, maxChunk: Double) -> [Range<Int>] {
+        let pauses = silences(x, rate: rate, noiseDb: noiseDb)
+        let limit = Int(maxChunk * Double(rate))
+        var bounds: [Range<Int>] = []
+        var pos = 0
+        while x.count - pos > limit {
+            let cut = pauses.last { $0 > pos + 3 * rate && $0 <= pos + limit }
+                ?? quietest(x, rate: rate, before: pos + limit)
+            bounds.append(pos..<cut)
             pos = cut
         }
-        bounds.append((pos, total))
+        bounds.append(pos..<x.count)
         return bounds
+    }
+
+    /// The middle of the quietest 100 ms in the 4 seconds before `end`: speech without
+    /// pauses is cut between words. A shorter window finds the silence inside a word,
+    /// before a "t" or a "k".
+    private static func quietest(_ x: [Float], rate: Int, before end: Int) -> Int {
+        let window = rate / 10
+        var best = end - window, least = Float.infinity
+        for from in stride(from: end - 4 * rate, through: end - window, by: rate / 100) {
+            var energy: Float = 0
+            for i in from..<(from + window) { energy += x[i] * x[i] }
+            if energy <= least { least = energy; best = from }
+        }
+        return best + window / 2
     }
 
     /// The longest take recognized in one go. The model takes 25 seconds, so at the usual
@@ -113,10 +129,7 @@ enum Audio {
         // has not ended is still moving.
         let threshold = powf(10.0, noiseDb / 20.0)
         let quiet = x.reversed().prefix { abs($0) < threshold }.count
-        let quietFrom = total - Double(quiet) / Double(rate)
-        guard (quietFrom + total) / 2 > maxChunk else { return nil }
-        let first = chunkBounds(total: total, silences: silences(x, rate: rate, noiseDb: noiseDb),
-                                maxChunk: maxChunk)[0]
-        return Int(first.1 * Double(rate))
+        guard (x.count - quiet + x.count) / 2 > Int(maxChunk * Double(rate)) else { return nil }
+        return chunkBounds(x, rate: rate, noiseDb: noiseDb, maxChunk: maxChunk)[0].upperBound
     }
 }

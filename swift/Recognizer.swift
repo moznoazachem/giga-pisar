@@ -281,16 +281,9 @@ final class Recognizer {
         if early.end == 0, total <= Audio.wholeLimit(early.maxChunk) {
             return try transcribe(wave: samples)
         }
-        let bounds = Audio.chunkBounds(total: total,
-                                       silences: Audio.silences(samples, rate: rate),
-                                       maxChunk: early.maxChunk)
         var parts = early.texts
-        for (a, b) in bounds {
-            let from = min(samples.count, Int(a * Double(rate)))
-            let to = min(samples.count, Int(b * Double(rate)))
-            if to > from {
-                parts.append(try transcribe(wave: Array(samples[from..<to])))
-            }
+        for chunk in Audio.chunkBounds(samples, rate: rate, maxChunk: early.maxChunk) where !chunk.isEmpty {
+            parts.append(try transcribe(wave: Array(samples[chunk])))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }

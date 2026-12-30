@@ -17,8 +17,7 @@ enum OrtError: Error { case failed(String) }
     static func cutsOfWhole(_ x: [Float], maxChunk: Double) -> [Int] {
         let total = Double(x.count) / Double(rate)
         guard total > Audio.wholeLimit(maxChunk) else { return [] }
-        return Audio.chunkBounds(total: total, silences: Audio.silences(x, rate: rate), maxChunk: maxChunk)
-            .dropLast().map { Int($0.1 * Double(rate)) }
+        return Audio.chunkBounds(x, rate: rate, maxChunk: maxChunk).dropLast().map(\.upperBound)
     }
 
     static func cutsWhileRecording(_ x: [Float], step: Int, maxChunk: Double) -> [Int] {
@@ -31,11 +30,10 @@ enum OrtError: Error { case failed(String) }
         return cuts
     }
 
-    static func check(_ turns: [Double], _ name: String, maxChunk: Double) {
-        let x = sound(turns), whole = cutsOfWhole(x, maxChunk: maxChunk)
+    static func check(_ x: [Float], _ name: String, maxChunk: Double) {
+        let whole = cutsOfWhole(x, maxChunk: maxChunk)
         let early = cutsWhileRecording(x, step: rate, maxChunk: maxChunk)
-        precondition(early.count <= whole.count, "\(name): \(early) against \(whole)")
-        precondition(zip(early, whole).allSatisfy { abs($0 - $1) <= 2 }, "\(name): \(early) against \(whole)")
+        precondition(whole.starts(with: early), "\(name): \(early) against \(whole)")
         // At most the last cut may still be open when the recording stops.
         precondition(whole.count - early.count <= 1, "\(name): \(early) against \(whole)")
         // The chunks as they are recognized: the early ones, then the rest after stop.
@@ -47,8 +45,7 @@ enum OrtError: Error { case failed(String) }
 
     static func cutsAfterStop(_ rest: [Float], first: Bool, maxChunk: Double) -> [Int] {
         if first { return cutsOfWhole(rest, maxChunk: maxChunk) }
-        return Audio.chunkBounds(total: Double(rest.count) / Double(rate), silences: Audio.silences(rest, rate: rate),
-                                 maxChunk: maxChunk).dropLast().map { Int($0.1 * Double(rate)) }
+        return Audio.chunkBounds(rest, rate: rate, maxChunk: maxChunk).dropLast().map(\.upperBound)
     }
 
     static func main() {
@@ -63,15 +60,29 @@ enum OrtError: Error { case failed(String) }
         precondition(Audio.settledChunkEnd(sound([10, 1, 12, 3]), rate: rate, maxChunk: 24) == 10500)
         print("PASS a pause still going on is waited for only while it matters")
 
+        // No pause of 0.3 s: the gap between words it is, not the shorter silence inside
+        // a word, nor a gap too far from the limit.
+        let gaps = sound([15, 0.2, 5.8, 0.15, 1.35, 0.04, 3])
+        let cut = Audio.settledChunkEnd(gaps, rate: rate, maxChunk: 24)!
+        precondition((21000...21150).contains(cut), "cut at \(cut)")
+        print("PASS speech without pauses is cut at the quietest place before the limit")
+
         var random = SystemRandomNumberGenerator()
         for maxChunk in [24.0, 15, 10] {
-            check([90], "no pauses", maxChunk: maxChunk)
-            check([23, 1, 23, 1, 23, 1, 23], "pauses at the limit", maxChunk: maxChunk)
+            check(sound([90]), "no pauses", maxChunk: maxChunk)
+            check(sound([23, 1, 23, 1, 23, 1, 23]), "pauses at the limit", maxChunk: maxChunk)
             for _ in 0..<200 {
                 let turns = (0..<40).map { i in
                     Double.random(in: i % 2 == 0 ? 0.2...9 : 0.05...4, using: &random)
                 }
-                check(turns, "\(turns)", maxChunk: maxChunk)
+                check(sound(turns), "\(turns)", maxChunk: maxChunk)
+            }
+            for _ in 0..<50 {
+                // Loudness changes all the time, but there is never a pause.
+                let turns = (0..<300).map { i in
+                    Double.random(in: i % 2 == 0 ? 0.1...0.6 : 0.02...0.25, using: &random)
+                }
+                check(sound(turns), "\(turns)", maxChunk: maxChunk)
             }
         }
         print("PASS chunks cut while recording match the whole take and keep to 24, 15 and 10 seconds")
