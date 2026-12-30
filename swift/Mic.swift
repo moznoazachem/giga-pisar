@@ -340,6 +340,17 @@ final class Mic {
         lock.unlock()
     }
 
+    /// The sound recorded so far after the first [from] samples at 16 kHz, in the
+    /// microphone's own rate; called on audioQueue. Only the first microphone of the
+    /// take: what comes after a switch to another one is left for stop().
+    func recorded(from: Int, _ done: @escaping (_ samples: [Float], _ rate: Double) -> Void) {
+        audioQueue.async {
+            guard let first = self.segments.first else { return done([], 16000) }
+            let skip = Int((Double(from) * first.rate / 16000).rounded())
+            done(Array(first.samples.dropFirst(skip)), first.rate)
+        }
+    }
+
     /// Останавливает запись и отдаёт всё записанное: 16 кГц, моно.
     func stop(_ done: @escaping ([Float]?) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))

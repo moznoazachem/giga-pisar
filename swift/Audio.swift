@@ -98,4 +98,22 @@ enum Audio {
         bounds.append((pos, total))
         return bounds
     }
+
+    /// The end of the first chunk of `x`, sound of a recording that still goes on, in
+    /// samples. nil while sound yet to come could move it: the chunks must be the same
+    /// ones chunkBounds makes of the whole recording.
+    static func settledChunkEnd(_ x: [Float], rate: Int, noiseDb: Float = -35, maxChunk: Double) -> Int? {
+        let total = Double(x.count) / Double(rate)
+        // A recording up to a second over the limit is recognized whole.
+        guard total > maxChunk + 1 else { return nil }
+        // The cut goes through the middle of a pause, and the middle of a pause that
+        // has not ended is still moving.
+        let threshold = powf(10.0, noiseDb / 20.0)
+        let quiet = x.reversed().prefix { abs($0) < threshold }.count
+        let quietFrom = total - Double(quiet) / Double(rate)
+        guard (quietFrom + total) / 2 > maxChunk else { return nil }
+        let first = chunkBounds(total: total, silences: silences(x, rate: rate, noiseDb: noiseDb),
+                                maxChunk: maxChunk)[0]
+        return Int(first.1 * Double(rate))
+    }
 }

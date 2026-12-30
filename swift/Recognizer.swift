@@ -102,6 +102,12 @@ struct SpeechModel: Equatable {
     }
 }
 
+/// The chunks of a take recognized while it was still being recorded.
+struct EarlyChunks {
+    var texts: [String] = []
+    var end = 0 // 16 kHz samples from the start of the take that the texts cover
+}
+
 final class Recognizer {
     /// The models the core can run, the preferred one first. v4 decodes RNN-T inside its
     /// own advance.onnx; v3 comes as decoder and joint and is decoded by the loop below.
@@ -227,7 +233,8 @@ final class Recognizer {
 
     /// Распознаёт запись любой длины: если не влезает в один проход модели,
     /// режется по паузам между фразами, а не посреди слова, и склеивается.
-    func transcribe(samples: [Float], rate: Int) throws -> String {
+    /// What [early] already holds is not recognized again.
+    func transcribe(samples: [Float], rate: Int, early: EarlyChunks = EarlyChunks()) throws -> String {
         // Модель обучена на 16 кГц. Другой частоте здесь взяться неоткуда —
         // приложение пишет именно так, — но если придёт, лучше сказать
         // об этом прямо, чем выдать бессмыслицу.
@@ -237,7 +244,15 @@ final class Recognizer {
         // It hears pauses itself, so a long take goes in whole.
         if let tiny { return Self.withoutDashes(try tiny.transcribe(samples: samples)) }
         if advance != nil, Self.loudness(samples, rate: rate) < Self.silenceDb { return "" }
-        return Self.withoutDashes(try transcribeWhole(samples: samples, rate: rate))
+        return Self.withoutDashes(try transcribeWhole(samples: samples, rate: rate, early: early))
+    }
+
+    /// Recognizes the next chunk of a recording that still goes on, if its end is settled.
+    /// [tail] is the 16 kHz sound recorded after early.end.
+    func transcribeNext(_ tail: [Float], into early: inout EarlyChunks) throws {
+        guard let end = Audio.settledChunkEnd(tail, rate: cfg.features.sampleRate, maxChunk: Self.maxChunk) else { return }
+        early.texts.append(try transcribe(wave: Array(tail[..<end])))
+        early.end += end
     }
 
     private static let dashAtStart = try! NSRegularExpression(pattern: #"^\s*[—–]\s*"#)
@@ -259,15 +274,16 @@ final class Recognizer {
         return out
     }
 
-    private func transcribeWhole(samples: [Float], rate: Int) throws -> String {
+    private func transcribeWhole(samples whole: [Float], rate: Int, early: EarlyChunks) throws -> String {
+        let samples = early.end == 0 ? whole : Array(whole.dropFirst(early.end))
         let total = Double(samples.count) / Double(rate)
-        if total <= Self.maxChunk + 1 {
+        if early.end == 0, total <= Self.maxChunk + 1 {
             return try transcribe(wave: samples)
         }
         let bounds = Audio.chunkBounds(total: total,
                                        silences: Audio.silences(samples, rate: rate),
                                        maxChunk: Self.maxChunk)
-        var parts: [String] = []
+        var parts = early.texts
         for (a, b) in bounds {
             let from = min(samples.count, Int(a * Double(rate)))
             let to = min(samples.count, Int(b * Double(rate)))

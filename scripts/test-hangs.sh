@@ -16,6 +16,8 @@ for optimization in debug optimized; do
     "$test_dir/clipboard"
     swiftc $flags -parse-as-library swift/Mic.swift scripts/test-mic-lifecycle.swift -o "$test_dir/mic"
     "$test_dir/mic"
+    swiftc $flags -parse-as-library swift/Audio.swift scripts/test-early-chunks.swift -o "$test_dir/early-chunks"
+    "$test_dir/early-chunks"
     swiftc $flags -parse-as-library swift/BrainCheck.swift scripts/test-brain-check.swift -o "$test_dir/brain-check"
     "$test_dir/brain-check"
     swiftc $flags -parse-as-library swift/LiveTyping.swift scripts/test-live-typing.swift -o "$test_dir/live"

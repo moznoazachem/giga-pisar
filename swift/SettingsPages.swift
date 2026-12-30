@@ -247,6 +247,15 @@ struct DictationPage: View {
                     }
                 }
                 RowDivider()
+                SettingsRow(icon: "bolt.fill", color: sys(.systemYellow),
+                            title: L("Распознавание на лету", "Recognize While Speaking"),
+                            subtitle: L("Длинная диктовка распознаётся по частям, пока ты говоришь, и после остановки ждать остаётся только последнюю часть. Для диктовок короче 25 секунд ничего не меняется.",
+                                        "A long take is recognized in parts while you speak, so after you stop only the last part is left to wait for. Takes under 25 seconds work as before.")) {
+                    Toggle("", isOn: Binding(get: { model.app.recognizeWhileSpeaking },
+                                             set: { _ in model.act { app.toggleRecognizeWhileSpeaking() } }))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
+                RowDivider()
                 SettingsRow(icon: "memorychip", color: sys(.systemGreen),
                             title: L("Выгружать модель из памяти", "Unload the Model from Memory"),
                             subtitle: L("Через 5 минут без диктовки или когда памяти мало. Освобождает сотни мегабайт. Следующая диктовка загрузит модель заново, и текст появится чуть позже.",

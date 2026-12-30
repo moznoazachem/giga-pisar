@@ -493,6 +493,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         var nextLook = Date.distantPast
         var stuck = false         // the draft stays as it is, the newer words go by the wave
         var typed: LiveTyping? { if case .on(let t) = typing { return t }; return nil }
+        var early = EarlyChunks() // recognizerQueue only
     }
     private var context = TakeContext()
     private var recordingContext: TakeContext?
@@ -1418,6 +1419,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         }
     }
 
+    /// Recognize finished chunks of a take while it is still being recorded. Off by default.
+    var recognizeWhileSpeaking: Bool {
+        get { UserDefaults.standard.bool(forKey: "recognizeWhileSpeaking") }
+        set { UserDefaults.standard.set(newValue, forKey: "recognizeWhileSpeaking") }
+    }
+
+    @objc func toggleRecognizeWhileSpeaking() {
+        recognizeWhileSpeaking.toggle()
+        settingsChanged()
+    }
+
     /// Выгружает модель после пяти минут простоя. Сработать посреди записи
     /// не страшно: перед распознаванием модель загрузится снова, а посреди
     /// распознавания не может, очередь одна. recognizerQueue only.
@@ -2042,6 +2054,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard self.mic.isRecording else { return }
             guard self.rightCmdDown || self.locked else { self.stopRecording(abort: true); return }
             self.recStart = Date()
+            if self.recognizeWhileSpeaking { self.recognizeEarly(recording, from: 0) }
             self.cancelled = false
             self.hushSound()
             self.setState(.rec)
@@ -2367,6 +2380,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         setState(pendingOperations > 0 || selectionPending || deferredOperations > 0 ? .busy : .idle)
     }
 
+    /// Once a second looks whether the next chunk of the take is ready and recognizes it.
+    /// The rest is recognized after stop, on the same queue, so after a chunk still running.
+    private func recognizeEarly(_ recording: TakeContext, from: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.mic.isRecording, self.recordingContext === recording else { return }
+            self.mic.recorded(from: from) { samples, rate in
+                self.recognizerQueue.async {
+                    if Double(samples.count) / rate > Recognizer.maxChunk + 1 {
+                        do {
+                            try self.loadedRecognizer()?.transcribeNext(Mic.resample(samples, from: rate, to: 16000),
+                                                                        into: &recording.early)
+                        } catch {
+                            // The chunk is not lost: everything after early.end is recognized after stop.
+                            NSLog("Гига Писарь: кусок на лету не распознан — \(error)")
+                            return
+                        }
+                        self.scheduleModelUnload()
+                    }
+                    let end = recording.early.end
+                    DispatchQueue.main.async { self.recognizeEarly(recording, from: end) }
+                }
+            }
+        }
+    }
+
     private func prepareTranscription(_ samples: [Float], recording: TakeContext) {
         pendingOperations += 1
         recognizingCandidates += 1
@@ -2380,7 +2418,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                     if let heard = recording.live?.finish(expecting: Double(samples.count) / 16000) {
                         text = Recognizer.withoutDashes(heard)
                     } else {
-                        text = try self?.loadedRecognizer()?.transcribe(samples: samples, rate: 16000)
+                        text = try self?.loadedRecognizer()?.transcribe(samples: samples, rate: 16000, early: recording.early)
                     }
                 }
                 catch { NSLog("Гига Писарь: не распознал — \(error)") }
