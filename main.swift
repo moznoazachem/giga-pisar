@@ -1425,6 +1425,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         set { UserDefaults.standard.set(newValue, forKey: "recognizeWhileSpeaking") }
     }
 
+    /// The longest chunk recognized while speaking, seconds.
+    static let earlyChunkRange = 10...24
+    var earlyChunkSeconds: Int {
+        get {
+            let saved = UserDefaults.standard.object(forKey: "earlyChunkSeconds") as? Int ?? 24
+            return min(max(saved, Self.earlyChunkRange.lowerBound), Self.earlyChunkRange.upperBound)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "earlyChunkSeconds") }
+    }
+
     @objc func toggleRecognizeWhileSpeaking() {
         recognizeWhileSpeaking.toggle()
         settingsChanged()
@@ -2054,7 +2064,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard self.mic.isRecording else { return }
             guard self.rightCmdDown || self.locked else { self.stopRecording(abort: true); return }
             self.recStart = Date()
-            if self.recognizeWhileSpeaking { self.recognizeEarly(recording, from: 0) }
+            if self.recognizeWhileSpeaking {
+                recording.early.maxChunk = Double(self.earlyChunkSeconds)
+                self.recognizeEarly(recording, from: 0)
+            }
             self.cancelled = false
             self.hushSound()
             self.setState(.rec)
@@ -2387,7 +2400,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard let self, self.mic.isRecording, self.recordingContext === recording else { return }
             self.mic.recorded(from: from) { samples, rate, lead in
                 self.recognizerQueue.async {
-                    if Double(samples.count) / rate > Recognizer.maxChunk + 1 {
+                    if Double(samples.count) / rate > Audio.wholeLimit(recording.early.maxChunk) {
                         do {
                             let tail = Array(Mic.resample(samples, from: rate, to: 16000).dropFirst(lead))
                             try self.loadedRecognizer()?.transcribeNext(tail, into: &recording.early)

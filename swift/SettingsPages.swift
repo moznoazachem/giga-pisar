@@ -249,11 +249,32 @@ struct DictationPage: View {
                 RowDivider()
                 SettingsRow(icon: "bolt.fill", color: sys(.systemYellow),
                             title: L("Распознавание на лету", "Recognize While Speaking"),
-                            subtitle: L("Длинная диктовка распознаётся по частям, пока ты говоришь, и после остановки ждать остаётся только последнюю часть. Для диктовок короче 25 секунд ничего не меняется.",
-                                        "A long take is recognized in parts while you speak, so after you stop only the last part is left to wait for. Takes under 25 seconds work as before.")) {
+                            subtitle: L("Длинная диктовка распознаётся по частям, пока ты говоришь, и после остановки ждать остаётся только последнюю часть. Короткие диктовки работают как раньше.",
+                                        "A long take is recognized in parts while you speak, so after you stop only the last part is left to wait for. Short takes work as before.")) {
                     Toggle("", isOn: Binding(get: { model.app.recognizeWhileSpeaking },
                                              set: { _ in model.act { app.toggleRecognizeWhileSpeaking() } }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
+                if model.app.recognizeWhileSpeaking {
+                    RowDivider()
+                    SettingsRow(icon: "ruler", color: sys(.systemYellow),
+                                title: L("Длина куска", "Chunk Length"),
+                                subtitle: L("Короче кусок — меньше ждать после остановки, особенно когда Mac загружен. Слишком короткий может чуть ухудшить пунктуацию на стыках.",
+                                            "A shorter chunk means less waiting after you stop, especially when the Mac is busy. Too short may slightly hurt punctuation where chunks meet.")) {
+                        // No step: on macOS it draws a tick for every second.
+                        Slider(value: Binding(get: { Double(model.app.earlyChunkSeconds) },
+                                              set: { value in
+                                                  let seconds = Int(value.rounded())
+                                                  guard seconds != model.app.earlyChunkSeconds else { return }
+                                                  model.act { app.earlyChunkSeconds = seconds }
+                                              }),
+                               in: Double(App.earlyChunkRange.lowerBound)...Double(App.earlyChunkRange.upperBound))
+                            .labelsHidden().controlSize(.small).frame(width: 150)
+                            .accessibilityLabel(L("Длина куска", "Chunk Length"))
+                        Text(L("\(model.app.earlyChunkSeconds) с", "\(model.app.earlyChunkSeconds) s"))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: 32, alignment: .trailing)
+                    }
                 }
                 RowDivider()
                 SettingsRow(icon: "memorychip", color: sys(.systemGreen),

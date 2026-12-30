@@ -99,13 +99,16 @@ enum Audio {
         return bounds
     }
 
+    /// The longest take recognized in one go. The model takes 25 seconds, so at the usual
+    /// 24 a second over is no reason to cut; a shorter limit, picked in Settings, is kept.
+    static func wholeLimit(_ maxChunk: Double) -> Double { maxChunk < 24 ? maxChunk : maxChunk + 1 }
+
     /// The end of the first chunk of `x`, sound of a recording that still goes on, in
     /// samples. nil while sound yet to come could move it: the chunks must be the same
     /// ones chunkBounds makes of the whole recording.
     static func settledChunkEnd(_ x: [Float], rate: Int, noiseDb: Float = -35, maxChunk: Double) -> Int? {
         let total = Double(x.count) / Double(rate)
-        // A recording up to a second over the limit is recognized whole.
-        guard total > maxChunk + 1 else { return nil }
+        guard total > wholeLimit(maxChunk) else { return nil }
         // The cut goes through the middle of a pause, and the middle of a pause that
         // has not ended is still moving.
         let threshold = powf(10.0, noiseDb / 20.0)

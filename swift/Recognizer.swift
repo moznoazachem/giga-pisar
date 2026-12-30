@@ -106,6 +106,7 @@ struct SpeechModel: Equatable {
 struct EarlyChunks {
     var texts: [String] = []
     var end = 0 // 16 kHz samples from the start of the take that the texts cover
+    var maxChunk = Recognizer.maxChunk // seconds, for the whole take
 }
 
 final class Recognizer {
@@ -250,7 +251,7 @@ final class Recognizer {
     /// Recognizes the next chunk of a recording that still goes on, if its end is settled.
     /// [tail] is the 16 kHz sound recorded after early.end.
     func transcribeNext(_ tail: [Float], into early: inout EarlyChunks) throws {
-        guard let end = Audio.settledChunkEnd(tail, rate: cfg.features.sampleRate, maxChunk: Self.maxChunk) else { return }
+        guard let end = Audio.settledChunkEnd(tail, rate: cfg.features.sampleRate, maxChunk: early.maxChunk) else { return }
         early.texts.append(try transcribe(wave: Array(tail[..<end])))
         early.end += end
     }
@@ -277,12 +278,12 @@ final class Recognizer {
     private func transcribeWhole(samples whole: [Float], rate: Int, early: EarlyChunks) throws -> String {
         let samples = early.end == 0 ? whole : Array(whole.dropFirst(early.end))
         let total = Double(samples.count) / Double(rate)
-        if early.end == 0, total <= Self.maxChunk + 1 {
+        if early.end == 0, total <= Audio.wholeLimit(early.maxChunk) {
             return try transcribe(wave: samples)
         }
         let bounds = Audio.chunkBounds(total: total,
                                        silences: Audio.silences(samples, rate: rate),
-                                       maxChunk: Self.maxChunk)
+                                       maxChunk: early.maxChunk)
         var parts = early.texts
         for (a, b) in bounds {
             let from = min(samples.count, Int(a * Double(rate)))
