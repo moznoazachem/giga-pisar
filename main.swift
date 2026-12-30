@@ -2385,12 +2385,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     private func recognizeEarly(_ recording: TakeContext, from: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.mic.isRecording, self.recordingContext === recording else { return }
-            self.mic.recorded(from: from) { samples, rate in
+            self.mic.recorded(from: from) { samples, rate, lead in
                 self.recognizerQueue.async {
                     if Double(samples.count) / rate > Recognizer.maxChunk + 1 {
                         do {
-                            try self.loadedRecognizer()?.transcribeNext(Mic.resample(samples, from: rate, to: 16000),
-                                                                        into: &recording.early)
+                            let tail = Array(Mic.resample(samples, from: rate, to: 16000).dropFirst(lead))
+                            try self.loadedRecognizer()?.transcribeNext(tail, into: &recording.early)
                         } catch {
                             // The chunk is not lost: everything after early.end is recognized after stop.
                             NSLog("Гига Писарь: кусок на лету не распознан — \(error)")

@@ -341,14 +341,24 @@ final class Mic {
     }
 
     /// The sound recorded so far after the first [from] samples at 16 kHz, in the
-    /// microphone's own rate; called on audioQueue. Only the first microphone of the
-    /// take: what comes after a switch to another one is left for stop().
-    func recorded(from: Int, _ done: @escaping (_ samples: [Float], _ rate: Double) -> Void) {
+    /// microphone's own rate; called on audioQueue. Nothing after a switch to another
+    /// microphone: the rest of such a take is left for stop(). The first [lead]
+    /// samples at 16 kHz are to be dropped after resampling, see tail().
+    func recorded(from: Int, _ done: @escaping (_ samples: [Float], _ rate: Double, _ lead: Int) -> Void) {
         audioQueue.async {
-            guard let first = self.segments.first else { return done([], 16000) }
-            let skip = Int((Double(from) * first.rate / 16000).rounded())
-            done(Array(first.samples.dropFirst(skip)), first.rate)
+            guard self.segments.count == 1, let first = self.segments.first else { return done([], 16000, 0) }
+            let (samples, lead) = Self.tail(first.samples, rate: first.rate, from: from)
+            done(samples, first.rate, lead)
         }
+    }
+
+    /// The part of `x` to resample for the sound after the first [from] samples at
+    /// 16 kHz. It must come out the same as in the resampled whole, or pauses are found
+    /// in other places: so it starts where both rates have a sample (every 40 ms for all
+    /// usual rates) and 0.1 s early, for the converter's filter to fill up.
+    static func tail(_ x: [Float], rate: Double, from: Int) -> (samples: [Float], lead: Int) {
+        let start = max(0, from - 1600) / 640 * 640
+        return (Array(x.dropFirst(Int(Double(start) * rate / 16000))), from - start)
     }
 
     /// Останавливает запись и отдаёт всё записанное: 16 кГц, моно.
