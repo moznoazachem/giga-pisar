@@ -51,10 +51,22 @@ enum SpeechModelText {
             ? "GigaAM v4 понимает английскую речь на уровне больших современных моделей и правильно пишет английские слова посреди русской речи. Русский тоже стал точнее, особенно сленг и рабочие термины. Скорость та же.\n\nСкачается \(size) МБ. Прежняя модель останется на диске: если новая не понравится, вернуться можно в настройках одним щелчком."
             : "GigaAM v4 understands English speech on par with large modern models and gets English words inside Russian speech right. Russian is more accurate too, slang and work terms most of all. The speed is the same.\n\nThe download is \(size) MB. The previous model stays on the disk: if you do not like the new one, switch back in Settings with one click."
     }
-    static var row: String {
-        uiIsRussian
-            ? "v4 новее: понимает английскую речь на уровне больших современных моделей, русский тоже стал точнее. Обе модели остаются на диске, переключаться можно в любой момент."
-            : "v4 is newer: it understands English speech on par with large modern models, and Russian is more accurate too. Both models stay on the disk, so you can switch at any time."
+    /// Under the choice in Settings: about the model picked there.
+    static func about(_ model: SpeechModel?) -> String {
+        switch model {
+        case .some(.tiny):
+            return uiIsRussian
+                ? "Модель от Telegram. Прикольно, что текст видно сразу, пока говоришь. Ошибается чаще, чем GigaAM v4, особенно в английских словах и рабочих терминах, и может немного подтормаживать. Когда важна точность, выбирай GigaAM v4."
+                : "A model by Telegram. The fun part: you see the text right away, while you speak. It makes more mistakes than GigaAM v4, mostly in English words and work terms, and can lag a little. When accuracy matters, pick GigaAM v4."
+        case .some(.v3):
+            return uiIsRussian
+                ? "Прежняя модель. Обычную русскую речь распознаёт хорошо, а в английских словах и рабочих терминах ошибается заметно чаще, чем v4. Текст появляется целиком, когда отпустишь клавишу."
+                : "The previous model. Good with everyday Russian, but makes noticeably more mistakes in English words and work terms than v4. The whole text appears when you release the key."
+        default:
+            return uiIsRussian
+                ? "Самая точная из моделей Писаря. Понимает английскую речь на уровне больших современных моделей и правильно пишет английские слова посреди русской речи. Текст появляется целиком, когда отпустишь клавишу."
+                : "The most accurate model in Pisar. It understands English speech on par with large modern models and gets English words inside Russian speech right. The whole text appears when you release the key."
+        }
     }
 }
 
@@ -472,6 +484,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         var failed = false
         var ready: (() -> Void)?
         var recognizing = false
+        var live: LiveTake?       // recognizerQueue only
+        /// The words going right into the field. Main queue only.
+        enum Typing { case undecided, deciding, on(LiveTyping), off }
+        var typing = Typing.undecided
+        var draft = (settled: "", tentative: "")
+        var stuck = false         // the draft stays as it is, the newer words go by the wave
+        var typed: LiveTyping? { if case .on(let t) = typing { return t }; return nil }
     }
     private var context = TakeContext()
     private var recordingContext: TakeContext?
@@ -848,8 +867,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             menu.addItem(item)
             updMenuItem = item
         } else if let upd = updateAvailable {
-            menu.addItem(mkItem(L("Доступна версия \(upd), обновить", "Version \(upd) Available, Update"),
-                                icon: "arrow.down.circle", action: #selector(offerUpdate)))
+            let item = mkItem(L("Доступна версия \(upd), обновить", "Version \(upd) Available, Update"),
+                              icon: "arrow.down.circle", action: #selector(offerUpdate))
+            // The same red dot as on the menu bar icon: this row is what it is about.
+            if let title = item.attributedTitle.map(NSMutableAttributedString.init(attributedString:)) {
+                title.append(NSAttributedString(string: "  ●", attributes: [
+                    .font: NSFont.menuFont(ofSize: 9), .baselineOffset: 1, .foregroundColor: NSColor.systemRed]))
+                item.attributedTitle = title
+            }
+            menu.addItem(item)
         }
         if commandLineControl {
             // Seen every time the menu opens: whoever turned it on and forgot is reminded.
@@ -1446,7 +1472,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     /// to at once, another one is downloaded first; the old files stay for the way back.
     func useSpeechModel(_ model: SpeechModel) {
         let dirs = [Bundle.main.resourcePath.map { $0 + "/model" }, NSHomeDirectory() + "/.giga/model"].compactMap { $0 }
-        guard dirs.contains(where: { Recognizer.modelsPresent(in: $0).contains(model.name) }) else {
+        guard dirs.contains(where: { Recognizer.isPresent(model, in: $0) }) else {
             downloadSpeechModel(model, chosen: true)
             return
         }
@@ -1993,8 +2019,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         let recording = TakeContext()
         recording.target = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         recording.focus = dictationFocus()
+        // Chromium answers nothing until asked once: by the first words it will.
+        if recording.focus == nil, SpeechModel.chosen == .tiny, typeIntoField { _ = textFocus() }
         recordingContext = recording
         recStart = nil
+        listenLive(recording)
         mic.start { [weak self] error in
             guard let self, self.recordingContext === recording else { return }
             if let error {
@@ -2025,6 +2054,82 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             }
         }
         captureSelection(recording)
+    }
+
+    /// TinyASR hears the recording as it goes: the words show up at once, and on release only the tail is left.
+    private func listenLive(_ recording: TakeContext) {
+        guard SpeechModel.chosen == .tiny else { mic.listen(nil); return }
+        let secret = isSecureField(recording.focus)
+        recognizerQueue.async { [weak self] in
+            guard let model = self?.loadedRecognizer()?.tiny else { return }
+            do {
+                recording.live = try LiveTake(model) { settled, tentative in
+                    DispatchQueue.main.async {
+                        guard let self, !secret, self.recordingContext === recording else { return }
+                        self.showLive(settled, tentative, of: recording)
+                    }
+                }
+            } catch { NSLog("Гига Писарь: live recognition did not start: \(error)") }
+        }
+        mic.listen { [weak self] mono, rate in
+            self?.recognizerQueue.async { recording.live?.feed(mono, rate: rate) }
+        }
+    }
+
+    var typeIntoField: Bool {
+        get { UserDefaults.standard.object(forKey: "liveTyping") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "liveTyping") }
+    }
+
+    /// The words so far: into the field itself when it can be edited reliably, otherwise by the wave.
+    private func showLive(_ settled: String, _ tentative: String, of recording: TakeContext) {
+        recording.draft = (settled, tentative)
+        switch recording.typing {
+        case .off: wave.live(settled, tentative)
+        case .deciding: break
+        case .on where recording.stuck: wave.live(settled, tentative)
+        case .on(let typing):
+            let target = recording.target
+            let text = Recognizer.withoutDashes([settled, tentative].filter { !$0.isEmpty }.joined(separator: " "))
+            typing.show(text, allowed: {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == target
+            }, failed: { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.recordingContext === recording else { return }
+                    NSLog("Гига Писарь: this field cannot be followed, the words go by the wave")
+                    if typing.isEmpty { recording.typing = .off } else { recording.stuck = true }
+                    self.wave.live(recording.draft.settled, recording.draft.tentative)
+                }
+            })
+        case .undecided:
+            guard !(settled.isEmpty && tentative.isEmpty) else { return }
+            // Selected text is edited by voice, not typed over; in terminals and virtual machines
+            // a draft could not be taken back; our own windows hold settings.
+            guard typeIntoField, AXIsProcessTrusted(), !frontIsTerminal, !frontIsVirtualMachine,
+                  recording.selection == nil, !recording.pending, !recording.failed,
+                  recording.target != ProcessInfo.processInfo.processIdentifier,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == recording.target else {
+                recording.typing = .off
+                wave.live(settled, tentative)
+                return
+            }
+            // Chromium wakes up for a second or two after the first question: until then by the wave.
+            guard let field = recording.focus ?? dictationFocus() else { wave.live(settled, tentative); return }
+            guard !isSecureField(field) else { recording.typing = .off; return }
+            if recording.focus == nil { recording.focus = field }
+            recording.typing = .deciding
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let typing = LiveTyping(field)
+                DispatchQueue.main.async {
+                    guard let self, self.recordingContext === recording, !recording.recognizing else {
+                        recording.typing = .off; return
+                    }
+                    recording.typing = typing.map { .on($0) } ?? .off
+                    if typing != nil { self.wave.live("", "") }
+                    self.showLive(recording.draft.settled, recording.draft.tentative, of: recording)
+                }
+            }
+        }
     }
 
     /// Что выделено в момент нажатия рации. Только при включённом мозге
@@ -2224,6 +2329,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             if self.recordingContext === recording { self.recordingContext = nil }
             guard let samples, RecordingStart.shouldTranscribe(sampleCount: samples.count, aborted: abort,
                                                                minimumSamples: Int(MIN_SECONDS * 16000)) else {
+                recording?.typed?.settle("") { _ in }
                 self.refreshWorkState()
                 if !abort, held >= MIN_SECONDS {
                     Toast.shared.show(L("Микрофон не передал достаточно звука — проверь выбранный микрофон",
@@ -2233,6 +2339,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             }
             self.prepareTranscription(samples, recording: recording ?? TakeContext())
         }
+        mic.listen(nil) // after the tail of this take: stop() is already in the same queue
         setState(.busy)
     }
 
@@ -2254,11 +2361,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             let silent = samples.reduce(Float(0)) { max($0, abs($1)) } <= 0.0015
             var text: String?
             if !silent {
-                do { text = try self?.loadedRecognizer()?.transcribe(samples: samples, rate: 16000) }
+                do {
+                    // Already heard while it was being spoken; anew only if some of it was missed.
+                    if let heard = recording.live?.finish(expecting: Double(samples.count) / 16000) {
+                        text = Recognizer.withoutDashes(heard)
+                    } else {
+                        text = try self?.loadedRecognizer()?.transcribe(samples: samples, rate: 16000)
+                    }
+                }
                 catch { NSLog("Гига Писарь: не распознал — \(error)") }
                 if let raw = text, Hesitations.enabled { text = Hesitations.removed(raw) }
                 self?.scheduleModelUnload()
             }
+            recording.live = nil
             let output = text
             var corrected = text
             var dictionaryProblem: String?
@@ -2273,6 +2388,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 self.recognizingCandidates -= 1
                 recording.recognizing = false
                 guard let output, self.recordingStart.acceptTranscription(output) else {
+                    recording.typed?.settle("") { _ in }
                     self.refreshWorkState()
                     if silent {
                         Toast.shared.show(L("Микрофон отдал тишину — звук до записи не дошёл",
@@ -2281,6 +2397,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                     return
                 }
                 if let body = Brain.cancelledBody(output) {
+                    recording.typed?.settle("") { _ in }
                     // Said "Писарь, отмена": paste nothing, but keep the words recoverable.
                     if !body.isEmpty { self.saveDictation(body, take: self.take, audio: samples) }
                     self.refreshWorkState()
@@ -2301,6 +2418,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 self.saveDictation(output, take: self.take, audio: samples)
                 let text = corrected ?? output
                 if text != output { self.saveDictation(text, take: self.take) }
+                // At once, before the next recording can start after it; the Brain's edit comes over it.
+                if let typed = recording.typed, !text.isEmpty,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == recording.target {
+                    typed.settle(self.spaced(self.simplified(text))) { _ in }
+                }
                 self.deliverTranscription(text, take: self.take)
             }
         }
@@ -2664,8 +2786,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             return
         }
         var text = simplify ? simplified(text) : text
-        if spacing, let last = text.last, !last.isWhitespace { text += " " }
+        if spacing { text = spaced(text) }
         saveDictation(text, take: take)
+        if let typed = context.typed {
+            settle(typed, text, offerChips: offerChips, checkTarget: checkTarget, replacing: replacing,
+                   completion: completion, until: until)
+            return
+        }
 
         // Вставляем через буфер (быстро и надёжно), но берём его взаймы:
         // прежнее содержимое запоминаем и вернём, как только текст встанет
@@ -2726,6 +2853,45 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             Toast.shared.show(L("Вставка недоступна. Текст сохранён: меню → Скопировать последнюю диктовку.",
                                 "Paste unavailable. Text saved: menu → Copy Last Dictation."))
         })
+    }
+
+    private func spaced(_ text: String) -> String {
+        guard let last = text.last, !last.isWhitespace else { return text }
+        return text + " "
+    }
+
+    /// The take is already in the field as a draft: the final text replaces it there, without the clipboard.
+    private func settle(_ typed: LiveTyping, _ text: String, offerChips: Bool, checkTarget: Bool, replacing: Int?,
+                        completion: (() -> Void)?, until: Date) {
+        let recording = context, current = take
+        let here = NSWorkspace.shared.frontmostApplication?.processIdentifier == recording.target
+            && matchesDictationFocus(recording.focus)
+        // Gone to another place, and the text is to go where the cursor is now: the draft leaves the old one.
+        let moving = !here && replacing == nil && !checkTarget && !pasteOnlyIntoOriginal
+        typed.settle(moving ? "" : text) { [weak self] outcome in
+            guard let self, self.take == current, self.context === recording else { return }
+            NSLog("Гига Писарь: live text \(outcome), moving \(moving)")
+            if moving || (outcome == .untouched && replacing == nil) {
+                recording.typing = .off
+                self.paste(text, offerChips: offerChips, spacing: false, checkTarget: checkTarget,
+                           replacing: replacing, completion: completion, until: until)
+                return
+            }
+            guard outcome == .done else {
+                Toast.shared.show(L("В поле остался черновик: его правили во время диктовки. Готовый текст: меню → Скопировать последнюю диктовку.",
+                                    "The draft stays in the field: it was edited meanwhile. Final text: menu → Copy Last Dictation."))
+                return
+            }
+            if self.keepOnClipboard { putDictation(text, on: .general, transient: false) }
+            self.lastText = text
+            completion?()
+            if offerChips, here, Brain.shared.ready, Brain.shared.chipsEnabled {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard self?.take == current else { return }
+                    self?.showChipsMenu()
+                }
+            }
+        }
     }
 
     private func finishPaste(offerChips: Bool, isOurs: () -> Bool) -> Bool {

@@ -458,5 +458,5 @@ struct RowDivider: View {
 /// Which speech model the app found, next to the version: a test build can run either.
 private var speechModelNote: String {
     guard let dir = findModelDir(), let name = Recognizer.modelName(in: dir) else { return "" }
-    return name.hasPrefix("v4") ? " · GigaAM v4" : " · GigaAM v3"
+    return " · " + (SpeechModel.all.first { $0.name == name }?.title ?? name)
 }

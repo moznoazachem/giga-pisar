@@ -25,6 +25,11 @@ if [ ! -d "$ORT_DIR" ]; then
 fi
 ORT_LIB="$ORT_DIR/lib/libonnxruntime.$ORT_VER.dylib"
 
+# TinyASR by Telegram, built by hand from github.com/dkaraush/tinyasr at this commit
+# with patches/tinyasr-open-region-limit.patch (cargo build --release --features c-api). Apple Silicon only; Intel goes without it.
+TINY_DIR="vendor/tinyasr-c2e03f2-p1"
+[ -f "$TINY_DIR/libtinyasr.a" ] || { echo "нет $TINY_DIR/libtinyasr.a"; exit 1; }
+
 # Движок мозга Писаря: llama-server из готовой сборки llama.cpp.
 # Только Apple Silicon: на Intel локальная нейронка мучилась бы.
 LLAMA_BUILD="b10701"
@@ -44,12 +49,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 
 SOURCES=(main.swift swift/Ort.swift swift/Features.swift swift/Tokenizer.swift
          swift/Recognizer.swift swift/Audio.swift swift/Mic.swift swift/Sound.swift swift/WavePanel.swift swift/Chips.swift swift/Brain.swift swift/SettingsWindow.swift swift/RowIcon.swift swift/SettingsView.swift swift/SettingsPages.swift swift/SetupWindow.swift swift/CloudBrain.swift swift/KeyboardScene.swift swift/Updates.swift
-         swift/SelfUpdate.swift swift/BrainCheck.swift swift/WhatsNew.swift swift/UpdateWindow.swift swift/Memory.swift swift/FileHash.swift swift/Clipboard.swift swift/RecordingStart.swift swift/Dictionary.swift swift/TextCut.swift swift/WordForms.swift swift/DictionaryPage.swift swift/BrainCustomSheets.swift swift/Hesitations.swift swift/HistoryPage.swift swift/CommandSocket.swift)
+         swift/SelfUpdate.swift swift/BrainCheck.swift swift/WhatsNew.swift swift/UpdateWindow.swift swift/Memory.swift swift/FileHash.swift swift/Clipboard.swift swift/RecordingStart.swift swift/Dictionary.swift swift/TextCut.swift swift/WordForms.swift swift/DictionaryPage.swift swift/BrainCustomSheets.swift swift/Hesitations.swift swift/HistoryPage.swift swift/CommandSocket.swift swift/TinyAsr.swift swift/LiveTake.swift swift/LiveCaption.swift swift/LiveTyping.swift)
 
 # универсальный бинарник: Apple Silicon + Intel в одном файле
 echo "── сборка"
 for ARCH in arm64 x86_64; do
+    TINY_LINK=()
+    [ "$ARCH" = arm64 ] && TINY_LINK=(-L "$TINY_DIR" -ltinyasr)
     swiftc -O -target $ARCH-apple-macos13.4 \
+        -I "$TINY_DIR" "${TINY_LINK[@]}" -Xlinker -dead_strip \
         -import-objc-header swift/bridge.h \
         -I "$ORT_DIR/include" -L "$ORT_DIR/lib" -lonnxruntime \
         -Xlinker -rpath -Xlinker @executable_path/../Frameworks \

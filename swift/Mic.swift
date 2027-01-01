@@ -37,6 +37,12 @@ final class Mic {
     private let startOverride: (() throws -> Void)?
     private let stopOverride: (() -> [Float])?
 
+    /// Mono audio as it arrives, with its rate; the last piece comes before stop() reports. audioQueue only.
+    private var onAudio: (([Float], Double) -> Void)?
+
+    /// Who hears the next recording while it runs. Call before start().
+    func listen(_ body: (([Float], Double) -> Void)?) { audioQueue.async { self.onAudio = body } }
+
     /// Microphones came or went, or the system default changed. Main queue.
     var onDevicesChange: (() -> Void)?
 
@@ -325,6 +331,7 @@ final class Mic {
             peak = max(peak, Self.level(of: mono, rate: unit.rate))
             seen = true
             segments[segments.count - 1].samples += mono
+            onAudio?(mono, unit.rate)
         }
         guard seen else { return }
         lock.lock()

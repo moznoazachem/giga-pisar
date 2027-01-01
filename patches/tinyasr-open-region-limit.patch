@@ -1,0 +1,31 @@
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..32265cc 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -458,10 +458,25 @@ impl<'m> Session<'m> {
+             return;
+         }
+         // no dot: when the re-decoded audio passes CAP, cut at the longest pause between words
+-        if self.dec_len > CAP && ws.len() > 1 {
++        if self.dec_len > CAP {
+             if let Some(j) = longest_pause(ws) {
+                 let cut = at(j);
+                 self.freeze(j + 1, cut, CTX);
++                return;
++            }
++            // Giga Pisar patch: no place to cut (sound the VAD takes for speech and the model writes no words on:
++            // humming, a stuck microphone). The open region grew without limit, and with it memory (quadratically)
++            // and the time of every re-decode. What was heard is kept, the audio goes.
++            let o0 = self.open0 as f64 / SR as f64;
++            let after = self.open.last().map_or(o0, |w| w.te + 0.04);
++            let extra: Vec<W> = self.stream_words().into_iter().filter(|w| w.t >= after && w.t >= o0).collect();
++            self.open.extend(extra);
++            if self.open.is_empty() {
++                self.open0 = self.pos;
++                self.ctx_len = 0;
++                self.trim();
++            } else {
++                self.freeze(self.open.len(), self.pos, 0);
+             }
+         }
+     }

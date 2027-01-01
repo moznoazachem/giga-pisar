@@ -83,7 +83,17 @@ struct SpeechModel: Equatable {
         id: "v3", name: "v3_e2e_rnnt", title: "GigaAM v3",
         url: "https://github.com/moznoazachem/giga-pisar-cli/releases/download/v1.0/gigaam-v3-onnx-int8.tar.gz",
         sha256: "e5a75ab56ab6d3f3a70ab17dd1ce858fe8180597963839dc806014447483224c", megabytes: 204)
+    /// By Telegram: the words show while the person speaks.
+    static let tiny = SpeechModel(
+        id: "tiny", name: "tinyasr", title: L("TinyASR от Telegram", "TinyASR by Telegram"),
+        url: "https://github.com/moznoazachem/giga-pisar-cli/releases/download/tinyasr-1/tinyasr-en-ru-uk.tar.gz",
+        sha256: "a0a2c25f35d85d44e64eabb96be6195a279be44c2d817b22635deed895410cfc", megabytes: 34)
+    /// The TinyASR library is built for Apple Silicon only.
+    #if arch(arm64)
+    static let all = [v4, v3, tiny]
+    #else
     static let all = [v4, v3]
+    #endif
 
     /// The person's own pick; nil until they made one.
     static var chosen: SpeechModel? {
@@ -98,16 +108,24 @@ final class Recognizer {
     /// Nobody is moved to v4 behind their back: until a person picks it, v3 is used wherever
     /// it lies. A fresh install downloads v4 alone and so runs it.
     static var modelNames: [String] {
-        SpeechModel.chosen == .v4 ? [SpeechModel.v4.name, SpeechModel.v3.name]
-                                  : [SpeechModel.v3.name, SpeechModel.v4.name]
+        switch SpeechModel.chosen {
+        case .some(.tiny): return [SpeechModel.tiny.name, SpeechModel.v4.name, SpeechModel.v3.name]
+        case .some(.v4): return [SpeechModel.v4.name, SpeechModel.v3.name]
+        default: return [SpeechModel.v3.name, SpeechModel.v4.name]
+        }
     }
 
     /// The files a model consists of: with one of them missing it is not there at all.
     private static func files(of name: String) -> [String] {
+        if name == SpeechModel.tiny.name { return ["tinyasr_en-ru-uk.tzf", "tinyasr_vad.onnx"] }
         let parts = name.hasPrefix("v4")
             ? ["encoder.onnx", "advance.onnx", "e2e_tokenizer.model"]
             : ["encoder.onnx", "decoder.onnx", "joint.onnx", "tokenizer.model"]
         return ["\(name).yaml"] + parts.map { "\(name)_\($0)" }
+    }
+
+    static func isPresent(_ model: SpeechModel, in dir: String) -> Bool {
+        files(of: model.name).allSatisfy { FileManager.default.fileExists(atPath: "\(dir)/\($0)") }
     }
 
     /// The models that lie in [dir] whole, the preferred one first.
@@ -136,20 +154,36 @@ final class Recognizer {
     static let maxChunk = 24.0          // предел одного прохода модели — 25 секунд
     static let maxSymbolsPerFrame = 3   // столько букв максимум с одного кадра
 
-    private let encoder: OrtSession
+    /// The model that can listen while the person speaks, when that is the one in use.
+    let tiny: TinyAsr?
+    private let encoder: OrtSession?
     private let decoder: OrtSession?
     private let joint: OrtSession?
     /// v4: the whole greedy RNN-T loop over the encoder's projections.
     private let advance: OrtSession?
     private let head: Int
     let modelName: String
-    private let tokenizer: Tokenizer
+    private let tokenizer: Tokenizer?
     private let features: Features
     private let cfg: ModelConfig
     let modelDir: String
 
     init(modelDir: String, name: String, threads: Int = 0) throws {
         self.modelDir = modelDir
+        if name == SpeechModel.tiny.name {
+            tiny = try TinyAsr(modelDir: modelDir)
+            modelName = name
+            cfg = ModelConfig()
+            features = Features(cfg.features)
+            tokenizer = nil
+            encoder = nil
+            decoder = nil
+            joint = nil
+            advance = nil
+            head = 0
+            return
+        }
+        tiny = nil
 
         // Настройки нужны только пока создаются сессии — дальше отпускаем.
         var o: OpaquePointer?
@@ -200,6 +234,8 @@ final class Recognizer {
         guard rate == cfg.features.sampleRate else {
             throw OrtError.failed("нужен звук \(cfg.features.sampleRate) Гц, а пришёл \(rate)")
         }
+        // It hears pauses itself, so a long take goes in whole.
+        if let tiny { return Self.withoutDashes(try tiny.transcribe(samples: samples)) }
         if advance != nil, Self.loudness(samples, rate: rate) < Self.silenceDb { return "" }
         return Self.withoutDashes(try transcribeWhole(samples: samples, rate: rate))
     }
@@ -263,6 +299,7 @@ final class Recognizer {
 
     /// Распознаёт одну волну (не длиннее предела модели). 16 кГц, моно.
     func transcribe(wave: [Float]) throws -> String {
+        guard let encoder, let tokenizer else { return "" }
         let (feats, frames) = features.compute(wave)
         guard frames > 0 else { return "" }
 
@@ -304,7 +341,7 @@ final class Recognizer {
 
     /// Жадное декодирование RNN-T для одной записи.
     private func greedyRNNT(encoded: [Float], encD: Int, encT: Int, encLen: Int) throws -> [Int] {
-        guard let decoder, let joint else { return [] }
+        guard let decoder, let joint, let tokenizer else { return [] }
         var hyp: [Int] = []
         let zeros = [Float](repeating: 0, count: cfg.predLayers * cfg.predHidden)
         var h = zeros, c = zeros

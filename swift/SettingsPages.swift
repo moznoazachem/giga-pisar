@@ -216,7 +216,7 @@ struct DictationPage: View {
                 RowDivider()
                 SettingsRow(icon: "ear", color: sys(.systemOrange),
                             title: L("Модель распознавания", "Speech Model"),
-                            subtitle: SpeechModelText.row) {
+                            subtitle: SpeechModelText.about(speechModelInUse())) {
                     // Stays while the person is on v3: the offer window comes only once.
                     if speechModelInUse() == .v3 {
                         Text(L("есть новая", "new one out"))
@@ -234,6 +234,17 @@ struct DictationPage: View {
                         ForEach(SpeechModel.all.reversed(), id: \.id) { Text($0.title).tag($0.id) }
                     }
                     .labelsHidden().pickerStyle(.menu).fixedSize()
+                }
+                if speechModelInUse() == .tiny {
+                    RowDivider()
+                    SettingsRow(icon: "character.cursor.ibeam", color: sys(.systemBlue),
+                                title: L("Печатать сразу в поле", "Type Right into the Field"),
+                                subtitle: L("Слова появляются в поле, пока ты говоришь, и уточняются на ходу. Где так нельзя, например в терминале, они видны рядом с волной, а текст встаёт в конце.",
+                                            "The words appear in the field while you speak and get refined on the way. Where that is not possible, such as in a terminal, they are shown by the wave, and the text goes in at the end.")) {
+                        Toggle("", isOn: Binding(get: { model.app.typeIntoField },
+                                                 set: { on in model.act { app.typeIntoField = on } }))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    }
                 }
                 RowDivider()
                 SettingsRow(icon: "memorychip", color: sys(.systemGreen),
@@ -716,6 +727,15 @@ struct AboutPage: View {
                             title: L("Исходный код", "Source Code")) {
                     Button(L("Открыть", "Open")) {
                         NSWorkspace.shared.open(URL(string: "https://github.com/moznoazachem/giga-pisar")!)
+                    }
+                }
+                RowDivider()
+                SettingsRow(icon: "doc.text.fill", color: sys(.systemGray),
+                            title: L("Лицензии", "Licenses"),
+                            subtitle: L("Распознавание: GigaAM, TinyASR от Telegram, Silero VAD",
+                                        "Speech recognition: GigaAM, TinyASR by Telegram, Silero VAD")) {
+                    Button(L("Открыть", "Open")) {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/moznoazachem/giga-pisar/blob/main/THIRD_PARTY.md")!)
                     }
                 }
             }

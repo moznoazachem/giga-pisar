@@ -99,6 +99,15 @@ func dictationFocus() -> AXUIElement? {
     return axFocusedElement()
 }
 
+/// A password field: what is said there must not be shown on the screen.
+func isSecureField(_ element: AXUIElement?) -> Bool {
+    guard let element else { return false }
+    AXBudget.enter(); defer { AXBudget.leave() }
+    var ref: CFTypeRef?
+    guard axCopy(element, kAXSubroleAttribute as CFString, &ref) == .success else { return false }
+    return ref as? String == kAXSecureTextFieldSubrole as String
+}
+
 func matchesDictationFocus(_ original: AXUIElement?, strict: Bool = false, current read: () -> AXUIElement? = dictationFocus) -> Bool {
     // Some terminal/Chromium targets expose no stable AX field; PID remains
     // the fallback there. Never pretend it proves identity of a document.
@@ -794,7 +803,16 @@ final class WavePanel {
     private var sizeTimer: Timer?
     private var shimmerTimer: Timer?
 
+    private lazy var caption = LiveCaption()
+
+    /// The words heard so far, for a model that listens while the person speaks.
+    func live(_ settled: String, _ tentative: String) {
+        guard barsWanted, panel.isVisible else { return }
+        caption.show(settled, tentative, by: panel, above: Self.place == .bottom)
+    }
+
     func show(near p: NSPoint) {
+        caption.hide()
         barsWanted = true
         generation += 1
         view.text = nil
@@ -994,6 +1012,7 @@ final class WavePanel {
     /// Волна больше не нужна. Висящее сообщение при этом не сбиваем —
     /// оно само уйдёт по времени или по saidEnough().
     func hide() {
+        caption.hide()
         barsWanted = false
         guard view.text == nil else { return }
         shine(false)

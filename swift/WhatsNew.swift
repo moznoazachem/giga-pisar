@@ -8,15 +8,15 @@ import AppKit
 
 /// Что изменилось в ЭТОЙ версии. Обновлять при каждом выпуске вместе с номером.
 let WHATS_NEW: [String] = uiIsRussian ? [
-    "Словарь умеет вырезать фразы: нажмите ножницы в строке словаря, и слово-паразит будет пропадать из текста сразу, без Мозга",
-    "Писарем можно управлять из командной строки командой pisar-cli: запись и текст последней диктовки для своих сочетаний клавиш и скриптов",
-    "Управление из командной строки изначально выключено, включается в настройках, раздел «Основные»",
-    "Микрофон: запас на большие порции звука и запись в журнал, если часть звука потерялась",
+    "Новая модель на выбор: TinyASR от Telegram. Слова появляются прямо в поле, пока вы говорите. Выбрать можно в настройках, раздел «Диктовка», скачается 34 МБ",
+    "TinyASR ошибается чаще, чем GigaAM v4, поэтому основной остаётся GigaAM. Нужен мак на Apple Silicon",
+    "У каждой модели распознавания в настройках теперь своё описание",
+    "Когда есть новая версия, красная точка стоит и в меню, у строки обновления",
 ] : [
-    "The dictionary can cut phrases out: click the scissors in a dictionary row, and the filler word disappears from the text at once, without the Brain",
-    "Pisar can be driven from the command line with pisar-cli: recording and the text of the last dictation for your own shortcuts and scripts",
-    "Control from the command line is off at first, turn it on in Settings, General",
-    "Microphone: headroom for large chunks of audio and a log line if some audio was lost",
+    "A new model to choose: TinyASR by Telegram. The words appear right in the field while you speak. Pick it in Settings, Dictation, a 34 MB download",
+    "TinyASR makes more mistakes than GigaAM v4, so GigaAM stays the default. It needs a Mac with Apple Silicon",
+    "Every speech model in Settings now has its own description",
+    "When a new version is out, the red dot is also in the menu, next to the update row",
 ]
 
 /// Разбор поля notes из манифеста: словарь по языкам, список или строка.
