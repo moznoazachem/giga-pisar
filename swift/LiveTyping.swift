@@ -32,6 +32,7 @@ final class LiveTyping {
     private let original: String?
     private var typed = ""                        // queue only
     private var byKeys = false                    // queue only
+    private var completes = false                 // queue only: the field finishes words by itself
     private var attempt: String?                  // queue only: written, but not seen in the field yet
     private var given: Outcome?                   // queue only: why the draft is not followed any more
     private let lock = NSLock()
@@ -87,13 +88,20 @@ final class LiveTyping {
         lock.lock(); closed = true; wanted = nil; lock.unlock()
         queue.async { [self] in
             // It did get there, only later than we waited.
-            if let late = attempt, stands(late) { typed = late; given = nil }
+            if let late = attempt {
+                for _ in 0..<50 where !stands(late) { usleep(20_000) }
+                if stands(late) { typed = late; attempt = nil; given = nil }
+            }
+            // Nothing of ours in the field: the text goes in the usual way, where the caret is now.
+            if given == nil, typed.isEmpty { given = .untouched }
             var outcome = given ?? .done
             if outcome == .done {
                 let before = Self.selection(field), end = start + typed.utf16.count
                 // Keys go where the caret is: moved away, the draft is out of their reach.
                 let reachable = !byKeys || (focused() && before.map { $0.location == end && $0.length == 0 } == true)
                 outcome = reachable ? replace(with: text) : .lost
+                // Sent, but not seen in the field: sent once more, it could go in twice.
+                if outcome != .done, attempt != nil { given = outcome }
                 // Clicked elsewhere meanwhile: the caret goes back to where the person has put it.
                 if outcome == .done, let before, before.location != end || before.length > 0 {
                     let shift = before.location >= end ? start + typed.utf16.count - end : 0
@@ -118,7 +126,7 @@ final class LiveTyping {
 
     private func write(_ draft: String) -> Outcome {
         let outcome = replace(with: draft)
-        guard outcome == .untouched, !byKeys, typed.isEmpty else { return outcome }
+        guard outcome == .untouched, !byKeys, !completes, typed.isEmpty else { return outcome }
         byKeys = true
         return replace(with: draft)
     }
@@ -137,14 +145,18 @@ final class LiveTyping {
         }
         attempt = new
         // Some apps apply it a moment later.
-        for _ in 0..<(byKeys ? 40 : 12) {
+        for _ in 0..<patience(edit) {
             if stands(new) || (byKeys && typed.isEmpty && found(new)) { typed = new; attempt = nil; return .done }
+            if typed.isEmpty, let tail = completion(after: new) { return takeBack(new, tail) }
             usleep(20_000)
         }
         // Accepted and ignored: the field is as it was.
         if typed.isEmpty, let caret = Self.selection(field), caret.location == start, caret.length == 0 { return .untouched }
         // The first words went in, but this field does not read back what is in it: take them out again.
-        if byKeys, typed.isEmpty, let caret = Self.selection(field), caret.length == 0, caret.location > start {
+        // Only with the caret exactly where our words end, and nothing else readable there.
+        if byKeys, typed.isEmpty, focused(), let caret = Self.selection(field), caret.length == 0,
+           caret.location == start + new.utf16.count,
+           Self.text(field, CFRange(location: start, length: new.utf16.count)).map({ $0.isEmpty || Self.plain($0) == Self.plain(new) }) ?? true {
             typed = new
             _ = press(DraftEdit(at: 0, delete: new.utf16.count, insert: ""))
             typed = ""
@@ -156,8 +168,41 @@ final class LiveTyping {
         return .lost
     }
 
+    /// How many looks, 20 ms apart: a long retyping takes the other app a while, and first words
+    /// given up too early would come in twice.
+    private func patience(_ edit: DraftEdit) -> Int {
+        guard byKeys else { return typed.isEmpty ? 20 : 12 }
+        return min((typed.isEmpty ? 100 : 40) + (edit.delete + edit.insert.utf16.count / 16) / 2, 250)
+    }
+
+    /// An address bar finishes the word by itself and keeps its guess selected: how long the guess is.
+    private func completion(after new: String) -> Int? {
+        guard !new.isEmpty, let sel = Self.selection(field), sel.length > 0,
+              sel.location == start + new.utf16.count, holds(new) else { return nil }
+        return sel.length
+    }
+
+    /// Such a field is not for a draft: the first words leave it together with the guess.
+    private func takeBack(_ new: String, _ tail: Int) -> Outcome {
+        completes = true
+        if byKeys {
+            guard focused() else { return .lost }
+            typed = new
+            _ = press(DraftEdit(at: 0, delete: new.utf16.count, insert: ""), extra: 1)
+            typed = ""
+        } else {
+            guard Self.select(field, CFRange(location: start, length: new.utf16.count + tail)) else { return .lost }
+            AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, "" as CFString)
+        }
+        for _ in 0..<40 {
+            if let caret = Self.selection(field), caret.location == start, caret.length == 0 { attempt = nil; return .untouched }
+            usleep(20_000)
+        }
+        return .lost
+    }
+
     /// Backspaces and typing, sent to the field's own app: they cannot land in another one.
-    private func press(_ edit: DraftEdit) -> Bool {
+    private func press(_ edit: DraftEdit, extra: Int = 0) -> Bool {
         var pid: pid_t = 0
         guard AXUIElementGetPid(field, &pid) == .success, let source = CGEventSource(stateID: .privateState) else { return false }
         func key(_ code: CGKeyCode, _ text: [UniChar] = []) {
@@ -169,7 +214,7 @@ final class LiveTyping {
             }
         }
         let cut = (typed as NSString).substring(from: edit.at)
-        for _ in cut { key(51) }
+        for _ in 0..<(cut.count + extra) { key(51) }
         // One event carries only so much text; a character is never split between two.
         var piece: [UniChar] = []
         for c in edit.insert {

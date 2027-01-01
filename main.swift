@@ -489,6 +489,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         enum Typing { case undecided, deciding, on(LiveTyping), off }
         var typing = Typing.undecided
         var draft = (settled: "", tentative: "")
+        var secret = false        // a password field: its words are never shown
+        var nextLook = Date.distantPast
         var stuck = false         // the draft stays as it is, the newer words go by the wave
         var typed: LiveTyping? { if case .on(let t) = typing { return t }; return nil }
     }
@@ -1582,7 +1584,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             do {
                 try tar.run()
                 tar.waitUntilExit()
-                ok = tar.terminationStatus == 0 && Recognizer.modelsPresent(in: dest).contains(model.name)
+                ok = tar.terminationStatus == 0 && Recognizer.isPresent(model, in: dest)
             } catch {}
             if ok, self?.modelChosenInFlight == true { SpeechModel.chosen = model }
             try? FileManager.default.removeItem(at: file)
@@ -2028,6 +2030,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard let self, self.recordingContext === recording else { return }
             if let error {
                 self.recordingContext = nil
+                self.dropLive(recording)
                 // Nothing is being recorded: the command line's hands-free state must not linger.
                 if self.commandRecording { self.endHandsFree() }
                 NSLog("Гига Писарь: микрофон не завёлся — \(error)")
@@ -2059,13 +2062,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
     /// TinyASR hears the recording as it goes: the words show up at once, and on release only the tail is left.
     private func listenLive(_ recording: TakeContext) {
         guard SpeechModel.chosen == .tiny else { mic.listen(nil); return }
-        let secret = isSecureField(recording.focus)
+        recording.secret = isSecureField(recording.focus)
         recognizerQueue.async { [weak self] in
             guard let model = self?.loadedRecognizer()?.tiny else { return }
             do {
-                recording.live = try LiveTake(model) { settled, tentative in
+                // Weak: the take owns the session, and a thrown away one must free it.
+                recording.live = try LiveTake(model) { [weak recording] settled, tentative in
                     DispatchQueue.main.async {
-                        guard let self, !secret, self.recordingContext === recording else { return }
+                        guard let self, let recording, !recording.secret, self.recordingContext === recording else { return }
                         self.showLive(settled, tentative, of: recording)
                     }
                 }
@@ -2114,8 +2118,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 return
             }
             // Chromium wakes up for a second or two after the first question: until then by the wave.
-            guard let field = recording.focus ?? dictationFocus() else { wave.live(settled, tentative); return }
-            guard !isSecureField(field) else { recording.typing = .off; return }
+            var found = recording.focus
+            if found == nil, Date() > recording.nextLook {
+                recording.nextLook = Date().addingTimeInterval(0.4)
+                found = dictationFocus()
+            }
+            guard let field = found else { wave.live(settled, tentative); return }
+            guard !isSecureField(field) else {
+                recording.secret = true
+                recording.typing = .off
+                wave.live("", "")
+                return
+            }
             if recording.focus == nil { recording.focus = field }
             recording.typing = .deciding
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -2329,7 +2343,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             if self.recordingContext === recording { self.recordingContext = nil }
             guard let samples, RecordingStart.shouldTranscribe(sampleCount: samples.count, aborted: abort,
                                                                minimumSamples: Int(MIN_SECONDS * 16000)) else {
-                recording?.typed?.settle("") { _ in }
+                if let recording { self.dropLive(recording) }
                 self.refreshWorkState()
                 if !abort, held >= MIN_SECONDS {
                     Toast.shared.show(L("Микрофон не передал достаточно звука — проверь выбранный микрофон",
@@ -2388,7 +2402,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 self.recognizingCandidates -= 1
                 recording.recognizing = false
                 guard let output, self.recordingStart.acceptTranscription(output) else {
-                    recording.typed?.settle("") { _ in }
+                    self.dropLive(recording)
                     self.refreshWorkState()
                     if silent {
                         Toast.shared.show(L("Микрофон отдал тишину — звук до записи не дошёл",
@@ -2397,7 +2411,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                     return
                 }
                 if let body = Brain.cancelledBody(output) {
-                    recording.typed?.settle("") { _ in }
+                    self.dropLive(recording)
                     // Said "Писарь, отмена": paste nothing, but keep the words recoverable.
                     if !body.isEmpty { self.saveDictation(body, take: self.take, audio: samples) }
                     self.refreshWorkState()
@@ -2419,7 +2433,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 let text = corrected ?? output
                 if text != output { self.saveDictation(text, take: self.take) }
                 // At once, before the next recording can start after it; the Brain's edit comes over it.
-                if let typed = recording.typed, !text.isEmpty,
+                if text.isEmpty {
+                    self.dropLive(recording)   // the dictionary cut everything out
+                } else if let typed = recording.typed,
                    NSWorkspace.shared.frontmostApplication?.processIdentifier == recording.target {
                     typed.settle(self.spaced(self.simplified(text))) { _ in }
                 }
@@ -2860,6 +2876,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         return text + " "
     }
 
+    private func draftStays() {
+        Toast.shared.show(L("В поле остался черновик: его правили во время диктовки. Готовый текст: меню → Скопировать последнюю диктовку.",
+                            "The draft stays in the field: it was edited meanwhile. Final text: menu → Copy Last Dictation."))
+    }
+
+    /// The take is not going in: its session is freed and its draft leaves the field.
+    private func dropLive(_ recording: TakeContext) {
+        recognizerQueue.async { recording.live = nil }
+        recording.typed?.settle("") { [weak self] outcome in if outcome == .lost { self?.draftStays() } }
+    }
+
     /// The take is already in the field as a draft: the final text replaces it there, without the clipboard.
     private func settle(_ typed: LiveTyping, _ text: String, offerChips: Bool, checkTarget: Bool, replacing: Int?,
                         completion: (() -> Void)?, until: Date) {
@@ -2871,6 +2898,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
         typed.settle(moving ? "" : text) { [weak self] outcome in
             guard let self, self.take == current, self.context === recording else { return }
             NSLog("Гига Писарь: live text \(outcome), moving \(moving)")
+            if moving, outcome == .lost { self.draftStays() }
             if moving || (outcome == .untouched && replacing == nil) {
                 recording.typing = .off
                 self.paste(text, offerChips: offerChips, spacing: false, checkTarget: checkTarget,
@@ -2878,8 +2906,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
                 return
             }
             guard outcome == .done else {
-                Toast.shared.show(L("В поле остался черновик: его правили во время диктовки. Готовый текст: меню → Скопировать последнюю диктовку.",
-                                    "The draft stays in the field: it was edited meanwhile. Final text: menu → Copy Last Dictation."))
+                self.draftStays()
                 return
             }
             if self.keepOnClipboard { putDictation(text, on: .general, transient: false) }
