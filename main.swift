@@ -2064,7 +2064,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDe
             guard self.mic.isRecording else { return }
             guard self.rightCmdDown || self.locked else { self.stopRecording(abort: true); return }
             self.recStart = Date()
-            if self.recognizeWhileSpeaking {
+            // TinyASR listens on its own while the person speaks: chunks would only be empty passes.
+            if self.recognizeWhileSpeaking, SpeechModel.chosen != .tiny {
                 recording.early.maxChunk = Double(self.earlyChunkSeconds)
                 self.recognizeEarly(recording, from: 0)
             }

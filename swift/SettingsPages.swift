@@ -249,8 +249,8 @@ struct DictationPage: View {
                 RowDivider()
                 SettingsRow(icon: "bolt.fill", color: sys(.systemYellow),
                             title: L("Распознавание на лету", "Recognize While Speaking"),
-                            subtitle: L("Длинная диктовка распознаётся по частям, пока ты говоришь, и после остановки ждать остаётся только последнюю часть. Короткие диктовки работают как раньше.",
-                                        "A long take is recognized in parts while you speak, so after you stop only the last part is left to wait for. Short takes work as before.")) {
+                            subtitle: L("Длинная диктовка распознаётся по частям, пока ты говоришь, и после остановки ждать остаётся только последнюю часть. Короткие диктовки работают как раньше. TinyASR это не нужно: она и так слушает, пока ты говоришь.",
+                                        "A long take is recognized in parts while you speak, so after you stop only the last part is left to wait for. Short takes work as before. TinyASR does not need it: it listens while you speak anyway.")) {
                     Toggle("", isOn: Binding(get: { model.app.recognizeWhileSpeaking },
                                              set: { _ in model.act { app.toggleRecognizeWhileSpeaking() } }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini)
