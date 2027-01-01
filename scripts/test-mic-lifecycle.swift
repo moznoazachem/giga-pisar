@@ -91,5 +91,17 @@ enum OrtError: Error { case failed(String) }
         precondition(abs(joined.count - 32000) < 64, "two one-second segments give two seconds: \(joined.count)")
         precondition(Mic.resample([], to: 16000).isEmpty)
         print("PASS segments at different rates are resampled separately and joined")
+
+        for rate in [16000.0, 22050, 24000, 32000, 44100, 48000, 96000] {
+            let sound = (0..<Int(rate * 5)).map { Float(sin(Double($0) / rate * 2000) * sin(Double($0) / rate * 3)) }
+            let whole = Mic.resample(sound, from: rate, to: 16000)
+            for from in [0, 1, 1601, 36801, 47999] {
+                let (samples, lead) = Mic.tail(sound, rate: rate, from: from)
+                let tail = Mic.resample(samples, from: rate, to: 16000).dropFirst(lead)
+                let worst = zip(tail, whole.dropFirst(from)).map { abs($0 - $1) }.max()!
+                precondition(tail.count >= 31000 && worst < 1e-3, "\(rate) Hz from \(from): off by \(worst)")
+            }
+        }
+        print("PASS a tail resampled on its own matches the resampled whole")
     }
 }
