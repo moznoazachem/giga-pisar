@@ -272,6 +272,8 @@ enum BrainAdvice {
         case "gemini": return L("Модели Google, есть бесплатный лимит. Из России не работает без VPN.",
                                 "Google models with a free tier.")
         case "anthropic": return L("Модели Claude, платно. Из России не работает без VPN.", "Claude models, paid.")
+        case "aiapi-network": return L("Один ключ к моделям разных компаний. Нужен баланс на счету.",
+                                       "One key to models from different companies. Needs a balance.")
         default: return L("Своя нейросеть или любой совместимый сервис: адрес и, если нужно, ключ.",
                           "Your own model or any compatible service: the address and, if needed, a key.")
         }

@@ -982,8 +982,10 @@ enum BrainProviders {
                                       preferredModels: ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"], keysURL: "https://aistudio.google.com/apikey")
     static let anthropic = BrainProvider(id: "anthropic", name: "Anthropic (Claude)", baseURL: "https://api.anthropic.com/v1",
                                          preferredModels: ["claude-haiku-4-5"], keysURL: "https://console.anthropic.com/settings/keys")
+    static let aiapi = BrainProvider(id: "aiapi-network", name: "AI API (aiapi.network)", baseURL: "https://api.aiapi.network/v1",
+                                     preferredModels: ["glm-5.3-flash", "gpt-6.1-terra"], keysURL: "https://aiapi.network/keys")
     static let custom = BrainProvider(id: "custom", name: "", baseURL: "", preferredModels: [], keysURL: "")
-    static let all = [deepseek, openrouter, openai, groq, gemini, anthropic, custom]
+    static let all = [deepseek, openrouter, openai, groq, gemini, anthropic, aiapi, custom]
 
     static func title(_ p: BrainProvider) -> String {
         p.isCustom ? L("Свой сервер (LM Studio, Ollama…)", "Own Server (LM Studio, Ollama…)") : p.name
@@ -995,6 +997,7 @@ enum BrainProviders {
         if k.hasPrefix("sk-or-") { return openrouter }
         if k.hasPrefix("sk-ant-") { return anthropic }
         if k.hasPrefix("gsk_") { return groq }
+        if k.hasPrefix("aiapi_") { return aiapi }
         if k.hasPrefix("AIza") || k.hasPrefix("AQ.") { return gemini }
         if k.range(of: "^sk-[0-9a-f]{32}$", options: .regularExpression) != nil { return deepseek }
         // Plain "sk-" is used by several services; only OpenAI's long keys are a safe guess.
